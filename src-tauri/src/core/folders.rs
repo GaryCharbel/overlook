@@ -59,9 +59,16 @@ fn is_inside(child: &Path, parent: &Path) -> bool {
     c.len() > p.len() && c.starts_with(p) && c.as_bytes()[p.len()] == b'\\'
 }
 
+/// The list after an add, and the folders the new one replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Added {
+    pub folders: Vec<PathBuf>,
+    pub replaced: Vec<PathBuf>,
+}
+
 /// Adds `path` to `folders`. A folder that contains existing entries
 /// replaces them (they would be scanned twice otherwise).
-pub fn add(folders: &[PathBuf], path: &Path) -> Result<Vec<PathBuf>, FolderError> {
+pub fn add(folders: &[PathBuf], path: &Path) -> Result<Added, FolderError> {
     if !path.is_absolute() {
         return Err(FolderError::NotAbsolute);
     }
@@ -76,14 +83,14 @@ pub fn add(folders: &[PathBuf], path: &Path) -> Result<Vec<PathBuf>, FolderError
             parent: parent.clone(),
         });
     }
-    let mut out: Vec<PathBuf> = folders
-        .iter()
-        .filter(|f| !is_inside(f, &path))
-        .cloned()
-        .collect();
+    let (replaced, mut out): (Vec<PathBuf>, Vec<PathBuf>) =
+        folders.iter().cloned().partition(|f| is_inside(f, &path));
     out.push(path);
     out.sort_by_key(|p| key(p));
-    Ok(out)
+    Ok(Added {
+        folders: out,
+        replaced,
+    })
 }
 
 /// Removes `path` (compared case-insensitively). Removing something not in
@@ -103,9 +110,9 @@ mod tests {
 
     #[test]
     fn adds_and_sorts() {
-        let list = add(&[], &p(r"C:\Users\Sample\Desktop")).unwrap();
-        let list = add(&list, &p(r"D:\code")).unwrap();
-        let list = add(&list, &p(r"C:\Users\Sample\Code")).unwrap();
+        let list = add(&[], &p(r"C:\Users\Sample\Desktop")).unwrap().folders;
+        let list = add(&list, &p(r"D:\code")).unwrap().folders;
+        let list = add(&list, &p(r"C:\Users\Sample\Code")).unwrap().folders;
         assert_eq!(
             list,
             vec![
@@ -152,10 +159,41 @@ mod tests {
             p(r"C:\Users\Sample\Desktop\b"),
             p(r"D:\x"),
         ];
+        let added = add(&list, &p(r"C:\Users\Sample\Desktop")).unwrap();
         assert_eq!(
-            add(&list, &p(r"C:\Users\Sample\Desktop")).unwrap(),
+            added.folders,
             vec![p(r"C:\Users\Sample\Desktop"), p(r"D:\x")]
         );
+        assert_eq!(
+            added.replaced,
+            vec![
+                p(r"C:\Users\Sample\Desktop\a"),
+                p(r"C:\Users\Sample\Desktop\b")
+            ]
+        );
+    }
+
+    #[test]
+    fn drive_roots_and_network_shares() {
+        // A drive root contains everything on that drive.
+        let added = add(&[p(r"C:\Users\Sample")], &p(r"C:\")).unwrap();
+        assert_eq!(added.folders, vec![p(r"C:\")]);
+        assert!(matches!(
+            add(&[p(r"C:\")], &p(r"C:\code")),
+            Err(FolderError::Inside { .. })
+        ));
+        // `..` at a root stays at the root.
+        assert!(matches!(
+            add(&[p(r"C:\")], &p(r"C:\..")),
+            Err(FolderError::AlreadyAdded { .. })
+        ));
+        // Network shares nest the same way.
+        let share = vec![p(r"\\server\share")];
+        assert!(matches!(
+            add(&share, &p(r"\\server\share\repos")),
+            Err(FolderError::Inside { .. })
+        ));
+        assert!(add(&share, &p(r"\\server\other")).is_ok());
     }
 
     #[test]

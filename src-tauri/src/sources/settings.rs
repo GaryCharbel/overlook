@@ -19,6 +19,11 @@ pub struct Settings {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsError {
     /// The file exists but isn't valid settings.
+    Broken {
+        path: PathBuf,
+        detail: String,
+    },
+    /// The file couldn't be opened (permissions, locked by another program).
     Unreadable {
         path: PathBuf,
         detail: String,
@@ -35,10 +40,17 @@ impl SettingsError {
     /// What happened and what to do, for the UI.
     pub fn message(&self) -> (String, String) {
         match self {
-            SettingsError::Unreadable { path, detail } => (
+            SettingsError::Broken { path, detail } => (
                 format!("Overlook couldn't read its settings file ({detail})"),
                 format!(
-                    "It only holds your folder list. Delete {} and restart Overlook to start over.",
+                    "It only holds your folder list. Delete {} and press Try again to start over.",
+                    path.display()
+                ),
+            ),
+            SettingsError::Unreadable { path, detail } => (
+                format!("Overlook couldn't open its settings file ({detail})"),
+                format!(
+                    "Check that {} isn't open in another program or blocked, then press Try again.",
                     path.display()
                 ),
             ),
@@ -79,7 +91,7 @@ impl SettingsStore {
 
     fn read(&self) -> Result<Settings, SettingsError> {
         match fs::read_to_string(&self.path) {
-            Ok(text) => serde_json::from_str(&text).map_err(|e| SettingsError::Unreadable {
+            Ok(text) => serde_json::from_str(&text).map_err(|e| SettingsError::Broken {
                 path: self.path.clone(),
                 detail: e.to_string(),
             }),
@@ -101,13 +113,25 @@ impl SettingsStore {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir).map_err(fail)?;
         }
+        // A path that isn't valid Unicode can't be stored as JSON: report it,
+        // never panic (release builds abort on a panic).
+        let json = serde_json::to_vec_pretty(settings).map_err(|e| SettingsError::Unwritable {
+            path: self.path.clone(),
+            detail: e.to_string(),
+        })?;
         let tmp = self.path.with_extension("json.tmp");
-        let json = serde_json::to_vec_pretty(settings).expect("settings always serialize");
-        let mut f = fs::File::create(&tmp).map_err(fail)?;
-        f.write_all(&json).map_err(fail)?;
-        f.sync_all().map_err(fail)?;
-        drop(f);
-        fs::rename(&tmp, &self.path).map_err(fail)
+        let written = (|| {
+            let mut f = fs::File::create(&tmp)?;
+            f.write_all(&json)?;
+            f.sync_all()?;
+            drop(f);
+            fs::rename(&tmp, &self.path)
+        })();
+        if let Err(e) = written {
+            let _ = fs::remove_file(&tmp);
+            return Err(fail(e));
+        }
+        Ok(())
     }
 
     fn update(
@@ -121,8 +145,15 @@ impl SettingsStore {
         Ok(settings)
     }
 
-    pub fn add_folder(&self, path: &Path) -> Result<Settings, SettingsError> {
-        self.update(|list| folders::add(list, path).map_err(SettingsError::Folder))
+    /// Adds a folder; also returns the folders it replaced (ones inside it).
+    pub fn add_folder(&self, path: &Path) -> Result<(Settings, Vec<PathBuf>), SettingsError> {
+        let mut replaced = Vec::new();
+        let settings = self.update(|list| {
+            let added = folders::add(list, path).map_err(SettingsError::Folder)?;
+            replaced = added.replaced;
+            Ok(added.folders)
+        })?;
+        Ok((settings, replaced))
     }
 
     pub fn remove_folder(&self, path: &Path) -> Result<Settings, SettingsError> {
@@ -135,14 +166,41 @@ impl SettingsStore {
 #[serde(rename_all = "camelCase")]
 pub enum FolderState {
     Ok,
+    /// Windows says it doesn't exist.
     Missing,
     NotAFolder,
+    /// It may exist but can't be reached now (offline share, sleeping
+    /// drive, access denied). Never shown as missing.
+    Unreachable,
 }
 
 pub fn folder_state(path: &Path) -> FolderState {
     match fs::metadata(path) {
         Ok(m) if m.is_dir() => FolderState::Ok,
         Ok(_) => FolderState::NotAFolder,
-        Err(_) => FolderState::Missing,
+        // Only "file not found" (2) and "path not found" (3) mean gone.
+        // Windows also reports an unreachable network host (53, 67) as
+        // not found, and a drive that isn't ready (21) or access denied (5)
+        // differently: all of those are unreachable, not missing.
+        Err(e) => match e.raw_os_error() {
+            Some(2) | Some(3) => FolderState::Missing,
+            None if e.kind() == std::io::ErrorKind::NotFound => FolderState::Missing,
+            _ => FolderState::Unreachable,
+        },
     }
+}
+
+/// States for several folders at once, checked in parallel so one slow
+/// network share doesn't hold up the rest.
+pub fn folder_states(paths: &[PathBuf]) -> Vec<FolderState> {
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = paths
+            .iter()
+            .map(|p| scope.spawn(move || folder_state(p)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or(FolderState::Unreachable))
+            .collect()
+    })
 }

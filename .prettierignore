@@ -4,3 +4,5 @@ src-tauri/target
 src-tauri/gen
 *.md
 package-lock.json
+.claude
+.github/modernize

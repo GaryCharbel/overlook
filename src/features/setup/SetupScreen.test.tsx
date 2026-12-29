@@ -18,6 +18,13 @@ function renderApp() {
   return render(<App client={client} />);
 }
 
+// jsdom has no ResizeObserver; Radix tooltips use it when a trigger gets focus.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 beforeEach(() => {
   Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
   window.matchMedia = vi.fn().mockReturnValue({
@@ -156,18 +163,20 @@ describe("Folders card", () => {
   it("adds a folder and says so", async () => {
     folders.mockImplementation(async (cmd: string) =>
       cmd === "folders_add"
-        ? { folders: [{ path: "D:\\code", state: "ok" }], added: "D:\\code" }
+        ? { folders: [{ path: "D:\\code", state: "ok" }], added: "D:\\code", replaced: [] }
         : [],
     );
     renderApp();
     fireEvent.click(await screen.findByRole("button", { name: "Add folder" }));
     expect(await screen.findByText("D:\\code", { selector: ".folder-path" })).toBeTruthy();
-    expect(screen.getAllByText("Added D:\\code").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Added D:\\code.").length).toBeGreaterThan(0);
+    // The empty-state button is gone; focus moves to the Add button in the heading.
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Add folder"));
   });
 
   it("says nothing when the picker is cancelled", async () => {
     folders.mockImplementation(async (cmd: string) =>
-      cmd === "folders_add" ? { folders: [], added: null } : [],
+      cmd === "folders_add" ? { folders: [], added: null, replaced: [] } : [],
     );
     renderApp();
     fireEvent.click(await screen.findByRole("button", { name: "Add folder" }));
@@ -202,5 +211,60 @@ describe("Folders card", () => {
     expect(await screen.findByText("No folders yet")).toBeTruthy();
     expect(folders).toHaveBeenCalledWith("folders_remove", { path: "D:\\code" });
     expect(screen.getAllByText("Overlook no longer looks in D:\\code").length).toBeGreaterThan(0);
+  });
+
+  it("moves focus to the next folder's remove button after a remove", async () => {
+    let list = [
+      { path: "C:\\Users\\Sample\\a", state: "ok" },
+      { path: "C:\\Users\\Sample\\b", state: "ok" },
+    ];
+    folders.mockImplementation(async (cmd: string, args?: { path: string }) => {
+      if (cmd === "folders_remove") list = list.filter((f) => f.path !== args?.path);
+      return list;
+    });
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove C:\\Users\\Sample\\a" }));
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(
+        "Remove C:\\Users\\Sample\\b",
+      ),
+    );
+  });
+
+  it("says a folder it can't reach is unreachable, not missing", async () => {
+    folders.mockResolvedValue([{ path: "\\\\nas\\repos", state: "unreachable" }]);
+    renderApp();
+    expect(await screen.findByText("Can't reach")).toBeTruthy();
+    expect(screen.queryByText("Missing")).toBeNull();
+    expect(screen.getByText(/press F5/)).toBeTruthy();
+  });
+
+  it("says which folders a new parent replaced", async () => {
+    folders.mockImplementation(async (cmd: string) =>
+      cmd === "folders_add"
+        ? {
+            folders: [{ path: "C:\\Users\\Sample", state: "ok" }],
+            added: "C:\\Users\\Sample",
+            replaced: ["C:\\Users\\Sample\\a", "C:\\Users\\Sample\\b"],
+          }
+        : [],
+    );
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Add folder" }));
+    expect(
+      (await screen.findAllByText("Added C:\\Users\\Sample. It replaces 2 folders inside it."))
+        .length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("shows what to do when the folder list can't be read", async () => {
+    folders.mockRejectedValue({
+      title: "Overlook couldn't read its settings file (expected value at line 1)",
+      action:
+        "It only holds your folder list. Delete settings.json and press Try again to start over.",
+    });
+    renderApp();
+    expect(await screen.findByText(/couldn't read its settings file/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 });

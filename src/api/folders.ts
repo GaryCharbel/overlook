@@ -4,13 +4,15 @@ import { call } from "./core";
 /** Mirrors `commands::FolderEntry` in Rust. */
 export interface FolderEntry {
   path: string;
-  state: "ok" | "missing" | "notAFolder";
+  state: "ok" | "missing" | "notAFolder" | "unreachable";
 }
 
 interface FolderAdded {
   folders: FolderEntry[];
   /** null when the picker was cancelled. */
   added: string | null;
+  /** Folders inside the added one, which it replaced. */
+  replaced: string[];
 }
 
 export const foldersKey = ["folders"] as const;

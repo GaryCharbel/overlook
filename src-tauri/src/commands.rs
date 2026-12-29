@@ -6,11 +6,13 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::sources::runner::Runner;
-use crate::sources::settings::{FolderState, Settings, SettingsError, SettingsStore, folder_state};
+use crate::sources::settings::{
+    FolderState, Settings, SettingsError, SettingsStore, folder_states,
+};
 use crate::sources::tools::{ToolsReport, check_tools};
 
 pub type SharedRunner = Arc<dyn Runner>;
@@ -55,9 +57,10 @@ fn entries(settings: &Settings) -> Vec<FolderEntry> {
     settings
         .folders
         .iter()
-        .map(|p| FolderEntry {
+        .zip(folder_states(&settings.folders))
+        .map(|(p, state)| FolderEntry {
             path: p.display().to_string(),
-            state: folder_state(p),
+            state,
         })
         .collect()
 }
@@ -79,6 +82,8 @@ pub struct FolderAdded {
     pub folders: Vec<FolderEntry>,
     /// The folder that was added; `None` when the picker was cancelled.
     pub added: Option<String>,
+    /// Folders inside the new one, which it replaced.
+    pub replaced: Vec<String>,
 }
 
 /// Shows the Windows folder picker and adds the chosen folder. The picker
@@ -86,29 +91,40 @@ pub struct FolderAdded {
 #[tauri::command]
 pub async fn folders_add(
     app: AppHandle,
+    window: WebviewWindow,
     store: State<'_, SharedSettings>,
 ) -> Result<FolderAdded, CommandError> {
     let store = Arc::clone(&store);
     tauri::async_runtime::spawn_blocking(move || {
+        // Owned by the Overlook window, so the picker stays in front of it.
         let picked = app
             .dialog()
             .file()
+            .set_parent(&window)
             .set_title("Choose a folder that holds your repositories")
             .blocking_pick_folder();
         let Some(picked) = picked else {
             return Ok(FolderAdded {
                 folders: entries(&store.load()?),
                 added: None,
+                replaced: Vec::new(),
             });
         };
         let path: PathBuf = picked.into_path().map_err(|_| CommandError {
             title: "That location isn't a folder on this PC".into(),
             action: "Choose a folder on a local or mapped drive.".into(),
         })?;
-        let settings = store.add_folder(&path)?;
+        if path.to_str().is_none() {
+            return Err(CommandError {
+                title: "That folder's name has characters Overlook can't save".into(),
+                action: "Rename the folder, or choose another one.".into(),
+            });
+        }
+        let (settings, replaced) = store.add_folder(&path)?;
         Ok(FolderAdded {
             folders: entries(&settings),
             added: Some(path.display().to_string()),
+            replaced: replaced.iter().map(|p| p.display().to_string()).collect(),
         })
     })
     .await

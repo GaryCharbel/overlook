@@ -29,6 +29,7 @@ const SAMPLE_FOLDERS = [
   { path: "C:\\Users\\Sample\\Desktop", state: "ok" },
   { path: "D:\\code\\work-in-progress-projects-with-a-long-folder-name", state: "ok" },
   { path: "E:\\Projects", state: "missing" },
+  { path: "\\\\nas\\repos", state: "unreachable" },
 ];
 
 async function open(
@@ -133,6 +134,7 @@ test("folders: empty state", async ({ page }) => {
 test("folders: list with a missing folder", async ({ page }) => {
   await open(page, { ok: ALL_GOOD });
   await expect(page.getByText("Missing")).toBeVisible();
+  await expect(page.locator(".status-chip", { hasText: "Can't reach" })).toBeVisible();
   await expectNoOverflow(page);
   await page.locator(".folders-card").scrollIntoViewIfNeeded();
   await page.screenshot(shot("folders-list"));

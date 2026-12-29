@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::thread;
 
 use overlook_lib::core::folders::FolderError;
-use overlook_lib::sources::settings::{FolderState, SettingsError, SettingsStore, folder_state};
+use overlook_lib::sources::settings::{
+    FolderState, SettingsError, SettingsStore, folder_state, folder_states,
+};
 
 fn store() -> (tempfile::TempDir, SettingsStore) {
     let dir = tempfile::tempdir().unwrap();
@@ -103,4 +105,28 @@ fn folder_state_on_disk() {
     assert_eq!(folder_state(dir.path()), FolderState::Ok);
     assert_eq!(folder_state(&file), FolderState::NotAFolder);
     assert_eq!(folder_state(&dir.path().join("gone")), FolderState::Missing);
+    assert_eq!(
+        folder_states(&[dir.path().to_path_buf(), dir.path().join("gone")]),
+        vec![FolderState::Ok, FolderState::Missing]
+    );
+}
+
+#[test]
+fn an_unreachable_share_is_not_called_missing() {
+    // A share on a host that doesn't exist: Windows can't say it's gone.
+    let state = folder_state(&PathBuf::from(
+        r"\\overlook-test-no-such-host.invalid\share",
+    ));
+    assert_ne!(state, FolderState::Missing);
+    assert_eq!(state, FolderState::Unreachable);
+}
+
+#[test]
+fn adding_a_parent_reports_what_it_replaced() {
+    let (dir, store) = store();
+    let inner = dir.path().join("parent").join("inner");
+    store.add_folder(&inner).unwrap();
+    let (settings, replaced) = store.add_folder(&dir.path().join("parent")).unwrap();
+    assert_eq!(settings.folders, vec![dir.path().join("parent")]);
+    assert_eq!(replaced, vec![inner]);
 }
