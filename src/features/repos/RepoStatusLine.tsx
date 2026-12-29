@@ -1,54 +1,63 @@
-import { GitBranch } from "lucide-react";
 import type { StatusReading, StatusSummary } from "../../api/status";
-import { RichText, StatusChip } from "../../ui/components";
+import { Mark } from "../../ui/components";
 import { Hint, plural } from "../../ui/hint";
 
-function HeadLabel({ status }: { status: StatusSummary }) {
+/** The branch, or what HEAD is when it isn't on one. */
+export function headText(status: StatusSummary) {
   const head = status.head;
-  const text =
-    head.kind === "branch"
-      ? head.name
-      : head.kind === "detached"
-        ? `Detached at ${head.oid.slice(0, 7)}`
-        : `${head.name} (no commits yet)`;
-  return (
-    <p className="repo-branch">
-      <GitBranch aria-hidden size="1em" />
-      <span>{text}</span>
-    </p>
-  );
+  return head.kind === "branch"
+    ? head.name
+    : head.kind === "detached"
+      ? `Detached at ${head.oid.slice(0, 7)}`
+      : `${head.name} (no commits yet)`;
 }
 
-function Changes({ status }: { status: StatusSummary }) {
-  const changes = status.changedEntries + status.untrackedItems;
+/** Local changes: conflicts, Clean or N changes, stashes, partly unread. */
+export function ChangesCell({ reading }: { reading: StatusReading | undefined }) {
+  if (!reading) return <span className="skeleton skeleton-chip" aria-hidden />;
+  if (reading.state === "failed") return <Mark status="warning" label="Can't read" />;
+  const s = reading.status;
+  const changes = s.changedEntries + s.untrackedItems;
   const parts = [
-    status.staged && plural(status.staged, "staged change"),
-    status.unstaged && plural(status.unstaged, "unstaged change"),
-    status.untrackedItems && plural(status.untrackedItems, "untracked item"),
+    s.staged && plural(s.staged, "staged change"),
+    s.unstaged && plural(s.unstaged, "unstaged change"),
+    s.untrackedItems && plural(s.untrackedItems, "untracked item"),
   ].filter(Boolean);
   return (
-    <>
-      {status.conflicted > 0 && (
-        <StatusChip status="failed" label={plural(status.conflicted, "conflict")} />
-      )}
-      {changes === 0 && status.conflicted === 0 ? (
-        <StatusChip status="ok" label="Clean" />
+    <span className="marks">
+      {s.conflicted > 0 && <Mark status="failed" label={plural(s.conflicted, "conflict")} />}
+      {changes === 0 && s.conflicted === 0 ? (
+        <Mark status="ok" label="Clean" />
       ) : changes > 0 ? (
         <Hint tip={parts.join(", ")}>
-          <StatusChip status="warning" label={plural(changes, "change")} />
+          <Mark status="warning" label={plural(changes, "change")} />
         </Hint>
       ) : null}
-    </>
+      {s.stashes > 0 && (
+        <Hint tip="Changes put aside with git stash.">
+          <Mark quiet label={plural(s.stashes, "stash", "stashes")} />
+        </Hint>
+      )}
+      {!s.reliable && (
+        <Hint tip="Git printed something Overlook didn't understand, so these counts may be wrong. Run git status in this folder to check.">
+          <Mark status="unknown" label="Partly unread" />
+        </Hint>
+      )}
+    </span>
   );
 }
 
-function UpstreamTag({ status }: { status: StatusSummary }) {
+/** Where the branch stands against its upstream. */
+export function UpstreamCell({ reading }: { reading: StatusReading | undefined }) {
+  if (!reading) return <span className="skeleton skeleton-chip" aria-hidden />;
+  if (reading.state === "failed") return <Mark quiet label="—" />;
+  const status = reading.status;
   const up = status.upstream;
   if (!up) {
-    if (status.head.kind !== "branch") return null;
+    if (status.head.kind !== "branch") return <Mark quiet label="—" />;
     return (
       <Hint tip="This branch doesn't track a remote branch. Whether it exists on GitHub will be shown on the Branches screen (milestone M3).">
-        <span className="tag">No upstream</span>
+        <Mark quiet label="No upstream" />
       </Hint>
     );
   }
@@ -57,21 +66,21 @@ function UpstreamTag({ status }: { status: StatusSummary }) {
       <Hint
         tip={`${up.name} no longer exists on the remote (deleted there and pruned here). If this branch was merged, it may be safe to delete.`}
       >
-        <StatusChip status="warning" label="Upstream deleted" />
+        <Mark status="warning" label="Upstream deleted" />
       </Hint>
     );
   }
   if (up.ahead === null || up.behind === null) {
     return (
       <Hint tip={`Tracks ${up.name}; how far ahead or behind isn't known yet.`}>
-        <StatusChip status="unknown" label="Unknown vs upstream" />
+        <Mark status="unknown" label="Unknown vs upstream" />
       </Hint>
     );
   }
   if (up.ahead === 0 && up.behind === 0) {
     return (
       <Hint tip={`Same commits as ${up.name}, as of the last fetch.`}>
-        <span className="tag">In sync</span>
+        <Mark quiet label="In sync" />
       </Hint>
     );
   }
@@ -83,53 +92,11 @@ function UpstreamTag({ status }: { status: StatusSummary }) {
     .join("; ");
   return (
     <Hint tip={`${words} (as of the last fetch)`}>
-      <span className="tag" aria-hidden>
+      <span className="mark mark-quiet cell-num" aria-hidden>
         {up.ahead > 0 && `↑${up.ahead}`}
         {up.ahead > 0 && up.behind > 0 && " "}
         {up.behind > 0 && `↓${up.behind}`}
       </span>
     </Hint>
-  );
-}
-
-/** Branch, changes and upstream for one repository card. */
-export function RepoStatusLine({ reading }: { reading: StatusReading | undefined }) {
-  if (!reading) {
-    return (
-      <div className="repo-status" aria-hidden>
-        <span className="skeleton skeleton-line" />
-      </div>
-    );
-  }
-  if (reading.state === "failed") {
-    return (
-      <div className="repo-status repo-status-failed">
-        <StatusChip status="warning" label="Can't read" />
-        <p className="tool-problem">{reading.title}</p>
-        <p className="tool-action">
-          <RichText text={reading.action} />
-        </p>
-      </div>
-    );
-  }
-  const s = reading.status;
-  return (
-    <div className="repo-status">
-      <HeadLabel status={s} />
-      <div className="repo-chips">
-        <Changes status={s} />
-        <UpstreamTag status={s} />
-        {s.stashes > 0 && (
-          <Hint tip="Changes put aside with git stash.">
-            <span className="tag">{plural(s.stashes, "stash", "stashes")}</span>
-          </Hint>
-        )}
-        {!s.reliable && (
-          <Hint tip="Git printed something Overlook didn't understand, so these counts may be wrong. Run git status in this folder to check.">
-            <StatusChip status="unknown" label="Partly unread" />
-          </Hint>
-        )}
-      </div>
-    </div>
   );
 }

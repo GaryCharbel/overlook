@@ -74,65 +74,67 @@ export function SetupScreen() {
           </Button>
         }
       />
-      <Card className="tools-card">
-        <div className="card-heading">
-          <h2 ref={headingRef} tabIndex={-1}>
-            Tools
-          </h2>
-          {data && <span className="checked-at">Checked at {formatClock(data.checkedAt)}</span>}
-        </div>
-        <p className="visually-hidden" role="status" aria-live="polite">
-          {isFetching
-            ? "Checking git, the GitHub CLI and your sign-in"
-            : data
-              ? `Tools checked at ${formatClock(data.checkedAt)}`
-              : ""}
-        </p>
-        {isPending ? (
-          <LoadingRows rows={3} label="Checking git, the GitHub CLI and your sign-in" />
-        ) : error ? (
-          <ErrorState
-            title={error.message}
-            action={
-              error instanceof CoreError
-                ? error.action
-                : "Press Check again. If it keeps failing, restart Overlook."
-            }
-            onRetry={() => recheck(true)}
-            retryLabel="Check again"
-          />
-        ) : (
-          <ul className="tool-list">
-            {ROWS.map((row) => {
-              const check = data[row.key];
-              const status = statusOf(check);
-              return (
-                <li key={row.key} className="tool-row">
-                  <StatusIcon status={status} />
-                  <div className="tool-main">
-                    <div className="tool-name">
-                      <h3>{row.name}</h3>
-                      <InfoTip label={row.name}>{row.about}</InfoTip>
+      <div className="setup-grid">
+        <Card className="tools-card">
+          <div className="card-heading">
+            <h2 ref={headingRef} tabIndex={-1}>
+              Tools
+            </h2>
+            {data && <span className="checked-at">Checked at {formatClock(data.checkedAt)}</span>}
+          </div>
+          <p className="visually-hidden" role="status" aria-live="polite">
+            {isFetching
+              ? "Checking git, the GitHub CLI and your sign-in"
+              : data
+                ? `Tools checked at ${formatClock(data.checkedAt)}`
+                : ""}
+          </p>
+          {isPending ? (
+            <LoadingRows rows={3} label="Checking git, the GitHub CLI and your sign-in" />
+          ) : error ? (
+            <ErrorState
+              title={error.message}
+              action={
+                error instanceof CoreError
+                  ? error.action
+                  : "Press Check again. If it keeps failing, restart Overlook."
+              }
+              onRetry={() => recheck(true)}
+              retryLabel="Check again"
+            />
+          ) : (
+            <ul className="tool-list">
+              {ROWS.map((row) => {
+                const check = data[row.key];
+                const status = statusOf(check);
+                return (
+                  <li key={row.key} className="tool-row">
+                    <StatusIcon status={status} />
+                    <div className="tool-main">
+                      <div className="tool-name">
+                        <h3>{row.name}</h3>
+                        <InfoTip label={row.name}>{row.about}</InfoTip>
+                      </div>
+                      {check.state === "ok" ? (
+                        <p className="tool-detail">{check.label}</p>
+                      ) : (
+                        <>
+                          <p className="tool-problem">{check.title}</p>
+                          <p className="tool-action">
+                            <RichText text={check.action} />
+                          </p>
+                        </>
+                      )}
                     </div>
-                    {check.state === "ok" ? (
-                      <p className="tool-detail">{check.label}</p>
-                    ) : (
-                      <>
-                        <p className="tool-problem">{check.title}</p>
-                        <p className="tool-action">
-                          <RichText text={check.action} />
-                        </p>
-                      </>
-                    )}
-                  </div>
-                  <StatusChip status={status} />
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Card>
-      <FoldersCard />
+                    <StatusChip status={status} />
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+        <FoldersCard />
+      </div>
     </>
   );
 }

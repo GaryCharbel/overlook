@@ -56,8 +56,8 @@
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 2rem;
+  height: 2rem;
   border-radius: var(--radius-md);
 }
 .status-ok {
@@ -101,16 +101,33 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
-  padding: var(--space-5);
+  padding: var(--space-4);
 }
 
+/* One row: title, what's on screen and how fresh, then the actions. */
 .page-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3) var(--space-5);
-  margin-bottom: var(--space-5);
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-4);
+}
+.page-meta {
+  flex: 1 1 16rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.page-meta strong {
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
 .page-title {
   display: flex;
@@ -119,9 +136,9 @@
   min-width: 0;
 }
 .page-title h1 {
-  font-size: var(--text-2xl);
+  font-size: var(--text-xl);
   font-weight: 800;
-  line-height: 1.1;
+  line-height: 1.15;
 }
 .page-actions {
   display: flex;
@@ -135,8 +152,8 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  min-height: 2.5rem;
-  padding: 0 var(--space-4);
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
   border-radius: var(--radius-md);
   font-weight: 700;
   cursor: pointer;
@@ -288,4 +305,144 @@
 }
 :root[data-theme="light"] .link-button {
   color: var(--focus);
+}
+
+/* ------------------------------------------------------------ status mark */
+/* Inline status for dense rows: icon + word in the status colour, no pill.
+   Quiet facts use .mark-quiet; colour is kept for what needs attention. */
+.mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.mark svg {
+  flex: none;
+}
+.mark-ok {
+  color: var(--ok);
+}
+.mark-running {
+  color: var(--running);
+}
+.mark-warning {
+  color: var(--warning);
+}
+.mark-failed {
+  color: var(--failed);
+}
+.mark-unknown {
+  color: var(--unknown);
+}
+.mark-quiet {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------- data table */
+.table-card {
+  padding: 0;
+  overflow: hidden;
+}
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.data-table th,
+.data-table td {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  vertical-align: middle;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.data-table thead th {
+  border-top: 0;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.data-table tbody tr:hover > td {
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+}
+.data-table .cell-strong {
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: 800;
+}
+.data-table .cell-mono {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+.data-table .cell-muted {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.data-table .cell-num {
+  font-variant-numeric: tabular-nums;
+}
+/* A full-width line under a row: what went wrong and what to do. */
+.data-table .row-note > td {
+  border-top: 0;
+  padding-top: 0;
+  color: var(--text-muted);
+}
+.row-note .mark {
+  white-space: normal;
+}
+/* A heading row that starts a group inside one table. */
+.data-table .group-row > th {
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: 800;
+  text-transform: none;
+  letter-spacing: 0;
+  padding-top: var(--space-3);
+}
+
+/* Narrow or large text: each row becomes a small block so nothing is
+   squeezed or cut. */
+@container (max-width: 46rem) {
+  .data-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .data-table,
+  .data-table tbody,
+  .data-table tr,
+  .data-table th,
+  .data-table td {
+    display: block;
+    width: auto !important;
+  }
+  .data-table tbody tr {
+    border-top: 1px solid var(--border);
+    padding: var(--space-2) 0;
+  }
+  .data-table tbody tr > * {
+    border-top: 0;
+    padding: var(--space-1) var(--space-3);
+  }
+  .data-table .row-note {
+    border-top: 0;
+    padding-top: 0;
+  }
 }

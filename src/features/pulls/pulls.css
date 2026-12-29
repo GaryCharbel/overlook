@@ -2,8 +2,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
 }
 .pr-search {
   display: flex;
@@ -11,7 +11,7 @@
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  min-height: 2.5rem;
+  min-height: 2.25rem;
   padding: 0 var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -35,8 +35,8 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 2.5rem;
-  padding: 0 var(--space-4);
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
@@ -56,89 +56,67 @@
 }
 
 .pr-group {
-  margin-bottom: var(--space-5);
+  margin-bottom: var(--space-4);
 }
 .pr-group-head {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
 }
 .pr-group-title {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
   margin: 0;
-  font-size: var(--text-lg);
+  font-size: var(--text-md);
   font-weight: 800;
 }
 .pr-group-title .figure {
-  font-size: var(--text-xl);
+  font-size: var(--text-md);
 }
-.pr-list {
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+
+/* Same columns in every group. */
+.pr-table {
+  table-layout: fixed;
 }
-.pr-row {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-4);
-  min-width: 0;
+.pr-col-title {
+  width: 46%;
 }
-.pr-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  min-width: 0;
+.pr-col-why {
+  width: 38%;
+}
+.pr-col-who {
+  width: 16%;
+}
+.pr-table th[scope="row"] {
+  font-weight: 400;
 }
 .pr-title {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font-size: var(--text-md);
-  font-weight: 800;
-  overflow-wrap: anywhere;
-}
-.pr-number {
-  flex: none;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-weight: 700;
-}
-.pr-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  min-width: 0;
-}
-.pr-meta > * {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.pr-repo {
+  display: block;
   color: var(--text);
-  font-weight: 700;
+  font-weight: 800;
+}
+.pr-where {
+  display: block;
+  color: var(--text-muted);
+  font-weight: 600;
 }
 .pr-branch {
+  margin-left: var(--space-2);
   font-family: var(--font-mono);
+  font-weight: 500;
+}
+.pr-who > span {
+  display: block;
 }
 .pr-bot {
   margin-left: var(--space-1);
 }
-/* Reasons can name long checks: wrap inside the chip, never past the card. */
-.pr-chips .status-chip {
+/* Reasons can name long checks: wrap, never past the table. */
+.pr-table .mark {
   white-space: normal;
   overflow-wrap: anywhere;
-  text-align: left;
-}
-.pr-chips .chip-trigger {
-  max-width: 100%;
 }
 .pr-filtered {
   display: flex;

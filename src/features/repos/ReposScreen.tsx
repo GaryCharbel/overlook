@@ -1,10 +1,10 @@
-import { FolderGit2, FolderSearch, RefreshCw, Settings2 } from "lucide-react";
+import { FolderSearch, RefreshCw, Settings2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useGithubLastGood, useRepoGithub } from "../../api/github";
 import { useRepoStatus } from "../../api/status";
-import { RepoGithubLine } from "./RepoGithubLine";
-import { RepoStatusLine } from "./RepoStatusLine";
+import { githubNote, RepoGithubLine } from "./RepoGithubLine";
+import { ChangesCell, headText, UpstreamCell } from "./RepoStatusLine";
 import { CoreError } from "../../api/core";
 import { useRepos, type RepoEntry } from "../../api/repos";
 import {
@@ -13,9 +13,12 @@ import {
   EmptyState,
   ErrorState,
   LoadingRows,
+  Mark,
   PageHeader,
+  RichText,
   Tooltip,
 } from "../../ui/components";
+import { Hint } from "../../ui/hint";
 import { formatClock, formatWhen } from "../../ui/time";
 
 const KIND_LABEL: Record<Exclude<RepoEntry["kind"], "main">, { label: string; help: string }> = {
@@ -71,6 +74,28 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
       <PageHeader
         title="Repositories"
         info="Every Git repository Overlook found in your folders, up to 5 levels down. It skips dependency and build folders (node_modules, target, dist, build) and hidden folders; add deeper folders in Setup. It only reads: nothing in a repository is ever changed."
+        meta={
+          data &&
+          data.folders > 0 && (
+            <>
+              <span>
+                <strong>{data.repos.length}</strong>{" "}
+                {data.repos.length === 1 ? "repository" : "repositories"} in {data.folders}{" "}
+                {data.folders === 1 ? "folder" : "folders"}
+              </span>
+              <span className="checked-at">
+                {status.data
+                  ? `Status ${formatClock(status.data.checkedAt)}`
+                  : `Scanned ${formatClock(data.scannedAt)}`}
+                {githubAllOffline
+                  ? " · GitHub unreachable"
+                  : github.data && githubReadOk
+                    ? ` · GitHub ${formatWhen(github.data.fetchedAt)}`
+                    : ""}
+              </span>
+            </>
+          )
+        }
         actions={
           <Button icon={RefreshCw} busy={isFetching} aria-disabled={isFetching} onClick={scanAgain}>
             {isFetching ? "Scanning…" : "Scan again"}
@@ -116,27 +141,6 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
         </Card>
       ) : (
         <>
-          <div className="repo-summary">
-            <p className="repo-count">
-              <span className="figure">{data.repos.length}</span>{" "}
-              {data.repos.length === 1 ? "repository" : "repositories"}
-              <span className="repo-count-sub">
-                {" "}
-                in {data.folders} {data.folders === 1 ? "folder" : "folders"}
-              </span>
-            </p>
-            <span className="checked-at">
-              {status.data
-                ? `Status checked at ${formatClock(status.data.checkedAt)}`
-                : `Scanned at ${formatClock(data.scannedAt)}`}
-              {githubAllOffline
-                ? " · GitHub unreachable"
-                : github.data && githubReadOk
-                  ? ` · GitHub data from ${formatWhen(github.data.fetchedAt)}`
-                  : ""}
-            </span>
-          </div>
-
           {github.error && (
             <div className="notice notice-warning" role="alert">
               <p className="tool-problem">
@@ -207,42 +211,35 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
               />
             </Card>
           ) : (
-            <ul className="repo-grid">
-              {data.repos.map((r) => (
-                <li key={r.path} className="repo-card card">
-                  <div className="repo-head">
-                    <FolderGit2 aria-hidden size="1.25rem" className="folder-icon" />
-                    <h2 className="repo-name">{r.name}</h2>
-                    {r.kind !== "main" && (
-                      <Tooltip content={KIND_LABEL[r.kind].help}>
-                        <span className="tag" tabIndex={0}>
-                          {KIND_LABEL[r.kind].label}
-                        </span>
-                      </Tooltip>
-                    )}
-                  </div>
-                  <p className="repo-path">{r.path}</p>
-                  <RepoStatusLine
-                    reading={
+            <div className="card table-card">
+              <table className="data-table repo-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Repository</th>
+                    <th scope="col">Branch</th>
+                    <th scope="col">Local changes</th>
+                    <th scope="col">Upstream</th>
+                    <th scope="col">GitHub</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.repos.map((r) => {
+                    const reading =
                       readings.get(r.path) ??
                       (status.error
-                        ? {
+                        ? ({
                             state: "failed",
                             title: status.error.message,
                             action:
                               status.error instanceof CoreError
                                 ? status.error.action
                                 : "Press Scan again.",
-                          }
-                        : undefined)
-                    }
-                  />
-                  <RepoGithubLine
-                    lastGood={lastGood.get(r.path)}
-                    github={
+                          } as const)
+                        : undefined);
+                    const gh =
                       githubByPath.get(r.path) ??
                       (github.error && !github.data
-                        ? {
+                        ? ({
                             state: "failed",
                             title: github.error.message,
                             action:
@@ -250,13 +247,64 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
                                 ? github.error.action
                                 : "Press Scan again.",
                             offline: false,
-                          }
-                        : undefined)
-                    }
-                  />
-                </li>
-              ))}
-            </ul>
+                          } as const)
+                        : undefined);
+                    const notes = [
+                      reading?.state === "failed" ? reading : null,
+                      githubNote(gh),
+                    ].filter((n) => n !== null);
+                    return (
+                      <Fragment key={r.path}>
+                        <tr>
+                          <th scope="row" className="cell-strong">
+                            <Hint tip={r.path}>
+                              <span>{r.name}</span>
+                            </Hint>
+                            {r.kind !== "main" && (
+                              <Tooltip content={KIND_LABEL[r.kind].help}>
+                                <span className="tag repo-kind" tabIndex={0}>
+                                  {KIND_LABEL[r.kind].label}
+                                </span>
+                              </Tooltip>
+                            )}
+                          </th>
+                          <td className="cell-mono">
+                            {reading?.state === "ok" ? (
+                              headText(reading.status)
+                            ) : reading ? (
+                              <Mark quiet label="—" />
+                            ) : (
+                              <span className="skeleton skeleton-chip" aria-hidden />
+                            )}
+                          </td>
+                          <td>
+                            <ChangesCell reading={reading} />
+                          </td>
+                          <td>
+                            <UpstreamCell reading={reading} />
+                          </td>
+                          <td>
+                            <RepoGithubLine lastGood={lastGood.get(r.path)} github={gh} />
+                          </td>
+                        </tr>
+                        {notes.length > 0 && (
+                          <tr className="row-note">
+                            <td colSpan={5}>
+                              {notes.map((n) => (
+                                <p key={n.title} className="row-note-line">
+                                  <Mark status="warning" label={n.title} />{" "}
+                                  <RichText text={n.action} />
+                                </p>
+                              ))}
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </>
       )}

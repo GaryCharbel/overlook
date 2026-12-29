@@ -323,7 +323,7 @@ test("setup: all working, light", async ({ page }) => {
 
 test("repos: list with status", async ({ page }) => {
   await open(page, { ok: ALL_GOOD }, { screen: "repos" });
-  await expect(page.getByRole("heading", { name: "website" })).toBeVisible();
+  await expect(page.getByRole("rowheader", { name: /^website/ })).toBeVisible();
   await expect(page.getByText("Upstream deleted")).toBeVisible();
   await expect(page.getByText("6 open PRs").first()).toBeVisible();
   await expect(page.getByText("Not on GitHub")).toBeVisible();
@@ -339,7 +339,7 @@ test("repos: list with status", async ({ page }) => {
 
 test("repos: light", async ({ page }) => {
   await open(page, { ok: ALL_GOOD }, { screen: "repos", theme: "light" });
-  await expect(page.getByRole("heading", { name: "website" })).toBeVisible();
+  await expect(page.getByRole("rowheader", { name: /^website/ })).toBeVisible();
   await expectNoOverflow(page);
   await page.screenshot(shot("repos-light"));
 });
@@ -376,7 +376,7 @@ test("repos: places that couldn't be read", async ({ page }) => {
 
 test("repos: 200% text still fits", async ({ page }) => {
   await open(page, { ok: ALL_GOOD }, { screen: "repos", text: "200%" });
-  await expect(page.getByRole("heading", { name: "website" })).toBeVisible();
+  await expect(page.getByRole("rowheader", { name: /^website/ })).toBeVisible();
   await expectNoOverflow(page);
   await page.screenshot(shot("repos-text-200"));
 });
@@ -437,6 +437,18 @@ test("pulls: nothing on GitHub", async ({ page }) => {
   await expect(page.getByText("None of your repositories are on GitHub")).toBeVisible();
   await expectNoOverflow(page);
   await page.screenshot(shot("pulls-none-on-github"));
+});
+
+test("sidebar: folds to an icon rail and remembers it", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "repos" });
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect(page.locator(".app")).toHaveAttribute("data-sidebar", "rail");
+  await expectNoOverflow(page);
+  await page.screenshot(shot("repos-sidebar-folded"));
+  await page.reload();
+  await expect(page.locator(".app")).toHaveAttribute("data-sidebar", "rail");
+  await page.getByRole("button", { name: "Expand sidebar" }).click();
+  await expect(page.locator(".app")).toHaveAttribute("data-sidebar", "open");
 });
 
 test("keyboard: the Pull requests screen", async ({ page }) => {
@@ -601,7 +613,7 @@ test("keyboard: the Repositories screen", async ({ page }) => {
       },
     },
   );
-  await expect(page.getByRole("heading", { name: "website" })).toBeVisible();
+  await expect(page.getByRole("rowheader", { name: /^website/ })).toBeVisible();
   const reached = await tabThrough(page, 25);
   for (const name of ["Repositories", "Setup", "Scan again"]) expect(reached).toContain(name);
   expect(reached.some((n) => n.includes("couldn't be read"))).toBe(true);

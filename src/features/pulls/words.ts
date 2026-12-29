@@ -30,14 +30,16 @@ export function blockerReason(b: Blocker, pr: PullRequest): Reason {
       const names = pr.checks.failedNames;
       // Names are capped and repeats dropped, so the count says how many
       // failed whenever it's more than the names shown.
+      // Two names in the row; every name Overlook has in the tooltip.
+      const shown = names.slice(0, 2);
       return {
         text:
           names.length === 0
             ? `${n} ${n === 1 ? "check" : "checks"} failing`
-            : n > names.length
-              ? `${n} failing: ${names.join(", ")}…`
-              : `Failing: ${names.join(", ")}`,
-        tip: "At least one check failed. Open the pull request to see the details, fix it and push again.",
+            : n > shown.length
+              ? `${n} failing: ${shown.join(", ")}…`
+              : `Failing: ${shown.join(", ")}`,
+        tip: `${names.length > 0 ? `Failed: ${names.join(", ")}${n > names.length ? " and more" : ""}. ` : ""}Open the pull request to see the details, fix it and push again.`,
         status: "failed",
       };
     }

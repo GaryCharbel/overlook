@@ -20,8 +20,8 @@ import {
   InfoTip,
   LoadingRows,
   PageHeader,
+  Mark,
   RichText,
-  StatusChip,
   Tooltip,
 } from "../../ui/components";
 import { Hint, plural } from "../../ui/hint";
@@ -266,11 +266,27 @@ export function PullsScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
                 </h2>
                 <InfoTip label={GROUP[key].title}>{GROUP[key].tip}</InfoTip>
               </div>
-              <ul className="pr-list">
-                {groups[key].map((row) => (
-                  <PullRow key={`${row.repoPath}#${row.pr.number}`} row={row} />
-                ))}
-              </ul>
+              <div className="card table-card">
+                <table className="data-table pr-table">
+                  <colgroup>
+                    <col className="pr-col-title" />
+                    <col className="pr-col-why" />
+                    <col className="pr-col-who" />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th scope="col">Pull request</th>
+                      <th scope="col">What&apos;s in the way</th>
+                      <th scope="col">Author · updated</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {groups[key].map((row) => (
+                      <PullRow key={`${row.repoPath}#${row.pr.number}`} row={row} />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </section>
           ))
         )}
@@ -283,6 +299,23 @@ export function PullsScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
       <PageHeader
         title="Pull requests"
         info="Every open pull request in your repositories on GitHub, grouped by what stands between it and merging. It only reads: nothing on GitHub is ever changed."
+        meta={
+          github.data &&
+          collected.onGithub > 0 && (
+            <>
+              <span>
+                <strong>{total}</strong> open in {plural(repoCount, "repository", "repositories")}
+              </span>
+              <span className="checked-at">
+                {allOffline
+                  ? "GitHub unreachable"
+                  : githubReadOk
+                    ? `GitHub ${formatWhen(github.data.fetchedAt)}`
+                    : ""}
+              </span>
+            </>
+          )
+        }
         actions={
           <Button
             icon={RefreshCw}
@@ -299,25 +332,7 @@ export function PullsScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
           ? `${plural(total, "open pull request")}${filtering ? `, ${shown.length} shown` : ""}`
           : ""}
       </p>
-      {github.data && collected.onGithub > 0 && (
-        <div className="repo-summary">
-          <p className="repo-count">
-            <span className="figure">{total}</span>{" "}
-            {total === 1 ? "open pull request" : "open pull requests"}
-            <span className="repo-count-sub">
-              {" "}
-              in {plural(repoCount, "repository", "repositories")}
-            </span>
-          </p>
-          <span className="checked-at">
-            {allOffline
-              ? "GitHub unreachable"
-              : githubReadOk
-                ? `GitHub data from ${formatWhen(github.data.fetchedAt)}`
-                : ""}
-          </span>
-        </div>
-      )}
+
       {github.error && github.data && (
         <div className="notice notice-warning" role="alert">
           <p className="tool-problem">
@@ -344,42 +359,45 @@ function PullRow({ row }: { row: PrRow }) {
   const updated = Date.parse(pr.updatedAt);
   const said = reasons(pr);
   return (
-    <li className="pr-row card">
-      <div className="pr-head">
-        <h3 className="pr-title">{pr.title || "(no title)"}</h3>
-        <span className="pr-number">#{pr.number}</span>
-      </div>
-      <p className="pr-meta">
-        <span className="pr-repo">{row.repo}</span>
-        <span className="pr-branch">
-          {pr.head || "?"} <span aria-label="into">→</span> {pr.base || "?"}
+    <tr>
+      <th scope="row">
+        <span className="pr-title">{pr.title || "(no title)"}</span>
+        <span className="pr-where">
+          {row.repo} <span className="cell-num">#{pr.number}</span>
+          <span className="pr-branch">
+            {pr.head || "?"} <span aria-label="into">→</span> {pr.base || "?"}
+          </span>
         </span>
+      </th>
+      <td>
+        <span className="marks">
+          {row.staleFrom !== undefined && (
+            <Hint tip="GitHub couldn't be reached, so this is the last reading Overlook has. It may have changed since.">
+              <Mark status="unknown" label={`Offline · from ${formatWhen(row.staleFrom)}`} />
+            </Hint>
+          )}
+          {pr.state === "ready" && <Mark status="ok" label="Ready to merge" />}
+          {said.map((r) => (
+            <Hint key={r.text} tip={r.tip}>
+              <Mark status={r.status} label={r.text} />
+            </Hint>
+          ))}
+          {checksSaid ? null : checks ? (
+            <Mark quiet={checks.status === "ok"} status={checks.status} label={checks.text} />
+          ) : (
+            <Mark quiet label="No checks" />
+          )}
+        </span>
+      </td>
+      <td className="pr-who">
         {pr.author && (
           <span>
             {pr.author}
             {pr.authorIsBot && <span className="tag tag-quiet pr-bot">bot</span>}
           </span>
         )}
-        {!Number.isNaN(updated) && <span>updated {formatWhen(updated / 1000)}</span>}
-      </p>
-      <div className="repo-chips pr-chips">
-        {row.staleFrom !== undefined && (
-          <Hint tip="GitHub couldn't be reached, so this is the last reading Overlook has. It may have changed since.">
-            <StatusChip status="unknown" label={`Offline · from ${formatWhen(row.staleFrom)}`} />
-          </Hint>
-        )}
-        {pr.state === "ready" && <StatusChip status="ok" label="Ready to merge" />}
-        {said.map((r) => (
-          <Hint key={r.text} tip={r.tip}>
-            <StatusChip status={r.status} label={r.text} />
-          </Hint>
-        ))}
-        {checksSaid ? null : checks ? (
-          <StatusChip status={checks.status} label={checks.text} />
-        ) : (
-          <span className="tag tag-quiet">No checks</span>
-        )}
-      </div>
-    </li>
+        {!Number.isNaN(updated) && <span className="cell-muted">{formatWhen(updated / 1000)}</span>}
+      </td>
+    </tr>
   );
 }

@@ -4,11 +4,13 @@ import {
   GitPullRequest,
   Monitor,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Sun,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Tooltip } from "../ui/components";
 import { Logo } from "./Logo";
 import { useTheme, type ThemeChoice } from "./theme";
@@ -29,6 +31,29 @@ export const NAV: NavItem[] = [
   { route: "setup", label: "Setup", icon: Wrench, shortcut: "Ctrl+3" },
 ];
 
+const SIDEBAR_KEY = "overlook.sidebar";
+
+/** Whether the sidebar is folded to an icon rail; remembered between runs. */
+function useSidebarFolded() {
+  const [folded, setFolded] = useState(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_KEY) === "rail";
+    } catch {
+      return false;
+    }
+  });
+  const toggle = () =>
+    setFolded((f) => {
+      try {
+        localStorage.setItem(SIDEBAR_KEY, f ? "open" : "rail");
+      } catch {
+        // Not remembered; it still folds for this run.
+      }
+      return !f;
+    });
+  return [folded, toggle] as const;
+}
+
 const THEMES: { value: ThemeChoice; label: string; icon: LucideIcon }[] = [
   { value: "system", label: "Match Windows", icon: Monitor },
   { value: "dark", label: "Dark", icon: Moon },
@@ -45,6 +70,7 @@ export function Shell({
   children: ReactNode;
 }) {
   const { choice, choose } = useTheme();
+  const [folded, toggleFolded] = useSidebarFolded();
   const queryClient = useQueryClient();
 
   useEffect(() => {
@@ -79,7 +105,7 @@ export function Shell({
   }, [onNavigate, queryClient]);
 
   return (
-    <div className="app">
+    <div className="app" data-sidebar={folded ? "rail" : "open"}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -108,6 +134,22 @@ export function Shell({
             ))}
           </ul>
         </nav>
+        <Tooltip content={folded ? "Show the sidebar labels" : "Fold the sidebar"}>
+          <button
+            type="button"
+            className="nav-item sidebar-toggle"
+            aria-label={folded ? "Expand sidebar" : "Collapse sidebar"}
+            aria-pressed={folded}
+            onClick={toggleFolded}
+          >
+            {folded ? (
+              <PanelLeftOpen aria-hidden size="1.25rem" />
+            ) : (
+              <PanelLeftClose aria-hidden size="1.25rem" />
+            )}
+            <span className="nav-label">{folded ? "Expand" : "Collapse"}</span>
+          </button>
+        </Tooltip>
         <div className="theme-switch" role="group" aria-label="Theme">
           {THEMES.map((t) => (
             <Tooltip key={t.value} content={t.label}>
