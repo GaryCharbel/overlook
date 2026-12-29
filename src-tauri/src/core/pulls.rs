@@ -72,8 +72,9 @@ pub enum Blocker {
     BehindBase,
     /// Checks are still running.
     ChecksRunning,
-    /// GitHub says it's blocked and none of the above explains why (for
-    /// example a rule about signed commits or resolved conversations).
+    /// GitHub says it's blocked and none of the above explains why: most
+    /// often a required check that hasn't reported yet, otherwise a rule
+    /// such as signed commits or resolved conversations.
     BlockedByRules,
 }
 
@@ -85,8 +86,20 @@ pub enum Unclear {
     StillChecking,
     /// Some checks are in a state Overlook doesn't recognise.
     ChecksUnknown,
-    /// A value Overlook doesn't recognise (named, e.g. "review decision").
-    Unrecognised { what: String, value: String },
+    /// GitHub says a check isn't passing, but none listed failed, is
+    /// running or is in an unknown state.
+    ChecksNotListed,
+    /// A value Overlook doesn't recognise, in one of GitHub's fields.
+    Unrecognised { field: Field, value: String },
+}
+
+/// GitHub's fields whose values are judged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Field {
+    Mergeable,
+    MergeState,
+    ReviewDecision,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -193,9 +206,9 @@ fn judge(
 ) -> (Vec<Blocker>, Vec<Unclear>, PrState) {
     let mut blockers = Vec::new();
     let mut unclear = Vec::new();
-    let mut unrecognised = |what: &str, value: &str| {
+    let mut unrecognised = |field: Field, value: &str| {
         unclear.push(Unclear::Unrecognised {
-            what: what.into(),
+            field,
             value: value.into(),
         })
     };
@@ -217,7 +230,7 @@ fn judge(
         "REVIEW_REQUIRED" => blockers.push(Blocker::ReviewRequired),
         // Approved, or no review is required.
         "APPROVED" | "" => {}
-        other => unrecognised("review decision", other),
+        other => unrecognised(Field::ReviewDecision, other),
     }
     if merge_state == "BEHIND" {
         blockers.push(Blocker::BehindBase);
@@ -227,16 +240,24 @@ fn judge(
     }
 
     let mut still_checking = false;
+    let mut still_unstable = false;
     match mergeable {
         "MERGEABLE" | "CONFLICTING" => {}
         // Absent or not worked out yet.
         "" | "UNKNOWN" => still_checking = true,
-        other => unrecognised("mergeable", other),
+        other => unrecognised(Field::Mergeable, other),
     }
     match merge_state {
         // Mergeable (hooks or not), failing optional checks (counted above),
         // or states already handled.
-        "CLEAN" | "HAS_HOOKS" | "UNSTABLE" | "DIRTY" | "BEHIND" | "DRAFT" => {}
+        "CLEAN" | "HAS_HOOKS" | "DIRTY" | "BEHIND" | "DRAFT" => {}
+        // A check isn't passing. Normally it's one counted above; if none
+        // is, GitHub and the listed checks disagree: never ready.
+        "UNSTABLE" => {
+            if checks.failed == 0 && checks.running == 0 && checks.unknown == 0 {
+                still_unstable = true;
+            }
+        }
         "BLOCKED" => {
             // Review, failing or running checks are the usual reasons; if
             // none of them applies, a rule GitHub doesn't name blocks it.
@@ -256,7 +277,7 @@ fn judge(
             }
         }
         "" | "UNKNOWN" => still_checking = true,
-        other => unrecognised("merge state", other),
+        other => unrecognised(Field::MergeState, other),
     }
     // Conflicts are already known for sure; "still checking" adds nothing.
     if still_checking && !conflicts {
@@ -264,6 +285,9 @@ fn judge(
     }
     if checks.unknown > 0 {
         unclear.push(Unclear::ChecksUnknown);
+    }
+    if still_unstable {
+        unclear.push(Unclear::ChecksNotListed);
     }
 
     let state = if draft {
@@ -278,7 +302,9 @@ fn judge(
     (blockers, unclear, state)
 }
 
-/// Reads `gh pr list --json <PR_FIELDS>` output for `repo`.
+/// Reads `gh pr list --json <PR_FIELDS>` output for `repo`. Ask gh for
+/// `PR_LIMIT + 1` pull requests: `more` is only set when it returns more
+/// than `PR_LIMIT`.
 pub fn parse_pulls(stdout: &str, repo: &GithubRepo) -> Result<PullList, String> {
     let raw: Vec<PrJson> = serde_json::from_str(stdout)
         .map_err(|e| format!("GitHub's answer wasn't in the expected form ({e})"))?;
@@ -288,11 +314,15 @@ pub fn parse_pulls(stdout: &str, repo: &GithubRepo) -> Result<PullList, String> 
         .take(PR_LIMIT)
         .map(|p| {
             let checks = count_checks(&p.status_check_rollup);
+            let merge_state = upper(&p.merge_state_status);
+            // Either field saying draft makes it a draft: a disagreement is
+            // never resolved as ready.
+            let draft = p.is_draft || merge_state == "DRAFT";
             let (blockers, unclear, state) = judge(
-                p.is_draft,
+                draft,
                 &checks,
                 &upper(&p.mergeable),
-                &upper(&p.merge_state_status),
+                &merge_state,
                 &upper(&p.review_decision),
             );
             let (author, author_is_bot) = p
@@ -306,7 +336,7 @@ pub fn parse_pulls(stdout: &str, repo: &GithubRepo) -> Result<PullList, String> 
                 base: p.base_ref_name,
                 author,
                 author_is_bot,
-                draft: p.is_draft,
+                draft,
                 updated_at: p.updated_at,
                 checks,
                 blockers,
@@ -513,7 +543,7 @@ mod tests {
         assert_eq!(
             pr.unclear,
             vec![Unclear::Unrecognised {
-                what: "review decision".into(),
+                field: Field::ReviewDecision,
                 value: "SOMETHING_NEW".into()
             }]
         );
@@ -578,13 +608,74 @@ mod tests {
         assert_eq!(v["checks"]["failedNames"][0], "lint");
         assert_eq!(v["authorIsBot"], false);
         let u = serde_json::to_value(Unclear::Unrecognised {
-            what: "mergeable".into(),
-            value: "MAYBE".into(),
+            field: Field::MergeState,
+            value: "QUEUED".into(),
         })
         .unwrap();
         assert_eq!(
             u,
-            serde_json::json!({"kind":"unrecognised","what":"mergeable","value":"MAYBE"})
+            serde_json::json!({"kind":"unrecognised","field":"mergeState","value":"QUEUED"})
         );
+        // Every state's spelling.
+        for (extra, want) in [
+            ("", "ready"),
+            (r#","isDraft":true"#, "draft"),
+            (r#","mergeable":"UNKNOWN""#, "unclear"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(one(extra)).unwrap()["state"],
+                want,
+                "{extra}"
+            );
+        }
+    }
+
+    /// Review finding on PR #25: UNSTABLE with nothing failing was Ready.
+    #[test]
+    fn unstable_with_no_failing_check_listed_is_unclear() {
+        let pr = one(&format!(
+            r#","mergeStateStatus":"UNSTABLE","statusCheckRollup":[{PASS}]"#
+        ));
+        assert_eq!(pr.state, PrState::Unclear);
+        assert_eq!(pr.unclear, vec![Unclear::ChecksNotListed]);
+        // With the failing check listed, it's simply blocked by it.
+        let pr = one(&format!(
+            r#","mergeStateStatus":"UNSTABLE","statusCheckRollup":[{FAIL}]"#
+        ));
+        assert_eq!(pr.blockers, vec![Blocker::ChecksFailing]);
+        assert!(pr.unclear.is_empty());
+    }
+
+    /// Review finding on PR #25: GitHub saying DRAFT without isDraft was Ready.
+    #[test]
+    fn a_draft_merge_state_makes_it_a_draft() {
+        for extra in [
+            r#","isDraft":false,"mergeStateStatus":"DRAFT""#,
+            r#","mergeStateStatus":"draft""#,
+        ] {
+            let pr = one(extra);
+            assert_eq!(pr.state, PrState::Draft, "{extra}");
+            assert!(pr.draft, "{extra}");
+            assert_eq!(pr.blockers, vec![Blocker::Draft], "{extra}");
+        }
+    }
+
+    #[test]
+    fn more_combinations() {
+        // Behind its base with checks still running: both said.
+        let pr = one(&format!(
+            r#","mergeStateStatus":"BEHIND","statusCheckRollup":[{RUN}]"#
+        ));
+        assert_eq!(
+            pr.blockers,
+            vec![Blocker::BehindBase, Blocker::ChecksRunning]
+        );
+        // Approved, every check passed, but GitHub says blocked: a rule
+        // GitHub doesn't name (often a required check not reported yet).
+        let pr = one(&format!(
+            r#","reviewDecision":"APPROVED","mergeStateStatus":"BLOCKED","statusCheckRollup":[{PASS}]"#
+        ));
+        assert_eq!(pr.blockers, vec![Blocker::BlockedByRules]);
+        assert_eq!(pr.state, PrState::Blocked);
     }
 }
