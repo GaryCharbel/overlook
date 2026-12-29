@@ -284,12 +284,20 @@ fn a_junction_to_an_outside_repository_is_refused_without_running_git() {
     };
     let results = read_statuses_within(&runner, std::slice::from_ref(&chosen), &asked);
 
-    let verdicts: Vec<bool> = results.iter().map(|(_, r)| r.is_some()).collect();
-    assert_eq!(
-        verdicts,
-        vec![true, false, false, false, true],
+    // inside: read; link and ".." escape: refused (None); missing: said to be
+    // gone (git not run); different letter case: read.
+    let ok = |i: usize| matches!(results[i].1, Some(Reading::Ok(_)));
+    assert!(ok(0) && ok(4), "{results:?}");
+    assert!(
+        results[1].1.is_none() && results[2].1.is_none(),
         "{results:?}"
     );
+    match &results[3].1 {
+        Some(Reading::Failed { title, .. }) => {
+            assert!(title.contains("isn't there any more"), "{title}")
+        }
+        other => panic!("missing path: {other:?}"),
+    }
     assert_eq!(
         results[1].0, asked[1],
         "results keep the path that was asked for"

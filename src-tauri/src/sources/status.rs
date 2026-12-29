@@ -167,47 +167,62 @@ pub fn read_statuses(runner: &dyn Runner, repos: &[PathBuf]) -> Vec<Reading> {
 pub enum Checked {
     /// Really inside a chosen folder; `real` is where git will run.
     Allowed { asked: String, real: PathBuf },
-    /// Outside the chosen folders once junctions and links are resolved, or
-    /// it doesn't exist. Git is never run for it.
+    /// Within the chosen folders by name, but it (or its drive or share)
+    /// isn't there now: deleted, moved, unplugged. Git is never run for it.
+    Missing { asked: String },
+    /// Outside the chosen folders once junctions and links are resolved.
+    /// Git is never run for it.
     Refused { asked: String },
 }
 
-/// The real location of `path`, following junctions and links, without the
-/// `\?\` prefix Windows adds (so git and comparisons see ordinary paths).
-pub fn real_path(path: &Path) -> Option<PathBuf> {
-    let resolved = std::fs::canonicalize(path).ok()?;
-    let text = resolved.to_string_lossy();
-    Some(if let Some(rest) = text.strip_prefix(r"\?\UNC\") {
-        PathBuf::from(format!(r"\{rest}"))
+/// Removes the verbatim prefix Windows puts on resolved paths:
+/// `\\?\C:\x` becomes `C:\x`, `\\?\UNC\server\share` becomes
+/// `\\server\share`. Anything else is returned unchanged.
+pub fn strip_verbatim(text: &str) -> String {
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
     } else if let Some(rest) = text
-        .strip_prefix(r"\?\")
+        .strip_prefix(r"\\?\")
         .filter(|r| r.as_bytes().get(1) == Some(&b':'))
     {
-        PathBuf::from(rest)
+        rest.to_string()
     } else {
-        resolved
-    })
+        text.to_string()
+    }
+}
+
+/// The real location of `path`, following junctions and links, without the
+/// verbatim prefix (so git and comparisons see ordinary paths).
+pub fn real_path(path: &Path) -> Option<PathBuf> {
+    let resolved = std::fs::canonicalize(path).ok()?;
+    Some(PathBuf::from(strip_verbatim(&resolved.to_string_lossy())))
 }
 
 /// Which requested paths really lie inside the chosen folders. Both sides
 /// are resolved first, so a junction or link inside a chosen folder that
-/// points elsewhere is refused. File-system checks only: no git.
+/// points elsewhere is refused. A path that can't be resolved is Missing if
+/// its name is within the folders (gone, or its drive unplugged), otherwise
+/// Refused. File-system checks only: no git.
 pub fn check_paths(folders: &[PathBuf], asked: &[String]) -> Vec<Checked> {
+    use crate::core::folders::covers;
     let roots: Vec<PathBuf> = folders.iter().filter_map(|f| real_path(f)).collect();
     asked
         .iter()
-        .map(|a| match real_path(Path::new(a)) {
-            Some(real) if crate::core::folders::covers(&roots, &real) => Checked::Allowed {
-                asked: a.clone(),
-                real,
-            },
-            _ => Checked::Refused { asked: a.clone() },
+        .map(|a| {
+            let asked = a.clone();
+            match real_path(Path::new(a)) {
+                Some(real) if covers(&roots, &real) => Checked::Allowed { asked, real },
+                Some(_) => Checked::Refused { asked },
+                None if covers(folders, Path::new(a)) => Checked::Missing { asked },
+                None => Checked::Refused { asked },
+            }
         })
         .collect()
 }
 
 /// Reads the requested repositories that pass `check_paths`, in request
-/// order; `None` marks a refused path (git never ran for it).
+/// order. `None` marks a refused path; git never ran for it, nor for a
+/// missing one.
 pub fn read_statuses_within(
     runner: &dyn Runner,
     folders: &[PathBuf],
@@ -218,7 +233,7 @@ pub fn read_statuses_within(
         .iter()
         .filter_map(|c| match c {
             Checked::Allowed { real, .. } => Some(real.clone()),
-            Checked::Refused { .. } => None,
+            Checked::Missing { .. } | Checked::Refused { .. } => None,
         })
         .collect();
     let mut readings = read_statuses(runner, &real).into_iter();
@@ -226,7 +241,32 @@ pub fn read_statuses_within(
         .into_iter()
         .map(|c| match c {
             Checked::Allowed { asked, .. } => (asked, readings.next()),
+            Checked::Missing { asked } => (
+                asked,
+                Some(failed(
+                    "This folder isn't there any more",
+                    "It may have been moved or deleted, or its drive isn't connected. Press Scan again to update the list.",
+                )),
+            ),
             Checked::Refused { asked } => (asked, None),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::strip_verbatim;
+
+    #[test]
+    fn strips_the_verbatim_prefix() {
+        assert_eq!(strip_verbatim(r"\\?\C:\Users\app"), r"C:\Users\app");
+        assert_eq!(
+            strip_verbatim(r"\\?\UNC\server\share\repo"),
+            r"\\server\share\repo"
+        );
+        // Other verbatim forms and ordinary paths are left alone.
+        assert_eq!(strip_verbatim(r"\\?\Volume{1234}\x"), r"\\?\Volume{1234}\x");
+        assert_eq!(strip_verbatim(r"C:\Users\app"), r"C:\Users\app");
+        assert_eq!(strip_verbatim(r"\\server\share"), r"\\server\share");
+    }
 }
