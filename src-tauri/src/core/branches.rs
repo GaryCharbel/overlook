@@ -109,8 +109,9 @@ pub enum Place {
 pub enum Merged {
     /// It is the working or main branch itself.
     Base,
-    /// Points at the same commit as the working branch: no commits of its
-    /// own (a branch just created, or one that was fast-forwarded).
+    /// Neither ahead nor behind the working branch (at the same commit as
+    /// it, or GitHub's copy of it): no commits of its own, such as a branch
+    /// just created.
     NoCommitsOfItsOwn,
     /// Every commit is in the working branch.
     ByAncestry,
@@ -336,7 +337,16 @@ pub fn read_branches(
                     (None, None) => Merged::Unknown,
                 }
             };
-            let reached_main = if is_base || bases.same() {
+            // A pull request merge (squash or rebase) puts new commits on the
+            // working branch, so the branch's own commits never reach main:
+            // whether its work did can't be told from Git.
+            let by_pull_request = [l, g].into_iter().flatten().any(|r| {
+                matches!(
+                    copy_merged(r, name, merged_prs),
+                    Merged::ByPullRequest { .. } | Merged::PullRequestDiffers { .. }
+                )
+            });
+            let reached_main = if is_base || bases.same() || by_pull_request {
                 None
             } else {
                 // Every copy's commits must be on main.
@@ -392,8 +402,8 @@ fn copy_merged(r: &Raw, name: &str, merged_prs: &[MergedPr]) -> Merged {
         Some(ab) if ab.ahead == 0 => return Merged::ByAncestry,
         _ => {}
     }
-    // A pull request merged at exactly this commit first; else any merged
-    // pull request from a branch of this name (the newest).
+    // A pull request merged at exactly this commit first; else the merged
+    // pull request from a branch of this name with the highest number.
     let same_name = || merged_prs.iter().filter(|p| p.head == name);
     if let Some(p) = same_name().find(|p| p.head_oid.eq_ignore_ascii_case(r.oid)) {
         return Merged::ByPullRequest { number: p.number };
@@ -886,6 +896,9 @@ mod tests {
             get("feature/z").merged,
             Merged::PullRequestDiffers { number: 9 }
         );
+        // Review finding on PR #40: merged by a pull request, so whether it
+        // reached main can't be told (not "no").
+        assert_eq!(get("feature/z").reached_main, None);
         assert_eq!(get("feature/new").merged, Merged::NoCommitsOfItsOwn);
         assert_eq!(get("orphan").merged, Merged::No);
     }
@@ -908,13 +921,36 @@ mod tests {
         ];
         let list = read_branches(&out, &bases, &prs, HERE);
         assert_eq!(list.branches[0].merged, Merged::ByPullRequest { number: 9 });
-        // New work on a reused name: the old pull request isn't called a merge.
+        // New work on a reused name: not merged; the screen says #9 was
+        // merged and the branch differs from it.
         let out = line("refs/heads/fix/ci", "new", "", "", "1", "", "1 4", None);
         let list = read_branches(&out, &bases, &prs, HERE);
         assert_eq!(
             list.branches[0].merged,
             Merged::PullRequestDiffers { number: 9 }
         );
+    }
+
+    #[test]
+    fn squash_merged_into_develop_doesnt_say_not_on_main() {
+        let out = line(
+            "refs/heads/feat/s",
+            "s1",
+            "",
+            "",
+            "1",
+            "",
+            "2 3",
+            Some("2 0"),
+        );
+        let prs = [MergedPr {
+            number: 5,
+            head: "feat/s".into(),
+            head_oid: "s1".into(),
+        }];
+        let list = read_branches(&out, &dev_bases(), &prs, HERE);
+        assert_eq!(list.branches[0].merged, Merged::ByPullRequest { number: 5 });
+        assert_eq!(list.branches[0].reached_main, None);
     }
 
     #[test]
