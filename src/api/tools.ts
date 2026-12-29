@@ -12,6 +12,8 @@ export interface ToolsReport {
   git: Check;
   gh: Check;
   signIn: Check;
+  /** The signed-in GitHub login, if gh knows it (also offline). */
+  login: string | null;
   /** Unix seconds. */
   checkedAt: number;
 }

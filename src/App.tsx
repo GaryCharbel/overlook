@@ -2,6 +2,7 @@ import * as RadixTooltip from "@radix-ui/react-tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Shell, type Route } from "./app/Shell";
+import { PullsScreen } from "./features/pulls/PullsScreen";
 import { ReposScreen } from "./features/repos/ReposScreen";
 import { SetupScreen } from "./features/setup/SetupScreen";
 
@@ -37,6 +38,8 @@ export default function App({
         <Shell route={route} onNavigate={setRoute}>
           {route === "repos" ? (
             <ReposScreen onOpenSetup={() => setRoute("setup")} />
+          ) : route === "pulls" ? (
+            <PullsScreen onOpenSetup={() => setRoute("setup")} />
           ) : (
             <SetupScreen />
           )}

@@ -1,11 +1,19 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { FolderGit2, Monitor, Moon, Sun, Wrench, type LucideIcon } from "lucide-react";
+import {
+  FolderGit2,
+  GitPullRequest,
+  Monitor,
+  Moon,
+  Sun,
+  Wrench,
+  type LucideIcon,
+} from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { Tooltip } from "../ui/components";
 import { Logo } from "./Logo";
 import { useTheme, type ThemeChoice } from "./theme";
 
-export type Route = "repos" | "setup";
+export type Route = "repos" | "pulls" | "setup";
 
 interface NavItem {
   route: Route;
@@ -17,7 +25,8 @@ interface NavItem {
 /** Only screens that exist are listed; new ones are added as they land. */
 export const NAV: NavItem[] = [
   { route: "repos", label: "Repositories", icon: FolderGit2, shortcut: "Ctrl+1" },
-  { route: "setup", label: "Setup", icon: Wrench, shortcut: "Ctrl+2" },
+  { route: "pulls", label: "Pull requests", icon: GitPullRequest, shortcut: "Ctrl+2" },
+  { route: "setup", label: "Setup", icon: Wrench, shortcut: "Ctrl+3" },
 ];
 
 const THEMES: { value: ThemeChoice; label: string; icon: LucideIcon }[] = [

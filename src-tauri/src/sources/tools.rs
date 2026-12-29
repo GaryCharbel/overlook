@@ -5,7 +5,9 @@
 use serde::Serialize;
 
 use crate::core::policy::Tool;
-use crate::core::tools::{Auth, parse_auth_status, parse_gh_version, parse_git_version};
+use crate::core::tools::{
+    Auth, active_login, parse_auth_status, parse_gh_version, parse_git_version,
+};
 use crate::sources::runner::{Output, RunError, Runner};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -27,6 +29,9 @@ pub struct ToolsReport {
     pub git: Check,
     pub gh: Check,
     pub sign_in: Check,
+    /// The signed-in GitHub account's login, if gh knows it (also offline).
+    /// Picks out your own pull requests.
+    pub login: Option<String>,
     /// Unix seconds when the check ran.
     pub checked_at: u64,
 }
@@ -40,8 +45,13 @@ pub fn check_tools(runner: &dyn Runner, now_unix: u64) -> ToolsReport {
     let gh_result = runner.run(Tool::Gh, None, &["--version"]);
     let gh_installed = matches!(&gh_result, Ok(o) if o.success());
     let gh = check_gh(gh_result);
+    let mut login = None;
     let sign_in = if gh_installed {
-        check_sign_in(runner.run(Tool::Gh, None, &["auth", "status", "--json", "hosts"]))
+        let result = runner.run(Tool::Gh, None, &["auth", "status", "--json", "hosts"]);
+        if let Ok(out) = &result {
+            login = active_login(&out.stdout);
+        }
+        check_sign_in(result)
     } else {
         let (title, action) = msg(
             "Can't check the GitHub sign-in without the GitHub CLI",
@@ -53,6 +63,7 @@ pub fn check_tools(runner: &dyn Runner, now_unix: u64) -> ToolsReport {
         git,
         gh,
         sign_in,
+        login,
         checked_at: now_unix,
     }
 }
