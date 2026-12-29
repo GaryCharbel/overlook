@@ -31,13 +31,17 @@ pub enum Head {
 pub struct Upstream {
     /// For example `origin/main`.
     pub name: String,
-    /// Commits on the branch that the upstream lacks. `None` when gone.
+    /// Commits on the branch that the upstream lacks. `None` when not known
+    /// (gone, unborn head, or an unreadable `# branch.ab`).
     pub ahead: Option<u32>,
-    /// Commits on the upstream that the branch lacks. `None` when gone.
+    /// Commits on the upstream that the branch lacks. `None` when not known,
+    /// as for `ahead`.
     pub behind: Option<u32>,
-    /// An upstream is configured but its remote-tracking ref does not exist
-    /// (deleted on the remote and pruned, or never fetched): git prints
-    /// `# branch.upstream` without `# branch.ab`.
+    /// The upstream branch no longer exists: an upstream is configured but
+    /// its remote-tracking ref is missing (deleted on the remote and pruned),
+    /// so git prints `# branch.upstream` with no `# branch.ab` line at all.
+    /// Never set for an unborn head, where git also omits `# branch.ab`
+    /// (for example a fresh clone of an empty repository).
     pub gone: bool,
 }
 
@@ -94,7 +98,8 @@ pub fn parse_status(stdout: &[u8]) -> Result<Status, String> {
     let mut head_name: Option<String> = None;
     let mut detached = false;
     let mut upstream: Option<String> = None;
-    let mut ahead_behind: Option<(u32, u32)> = None;
+    // Outer `Some`: a `# branch.ab` line was seen; inner: it was readable.
+    let mut ahead_behind: Option<Option<(u32, u32)>> = None;
     let mut s = Counts::default();
 
     let mut i = 0;
@@ -141,36 +146,47 @@ pub fn parse_status(stdout: &[u8]) -> Result<Status, String> {
         }
     }
 
-    let head =
-        match (oid, head_name) {
-            (Some(_), Some(name)) if initial && !detached => Head::Unborn { name },
-            (Some(oid), None) if detached && !initial => Head::Detached { oid },
-            (Some(oid), Some(name)) if !initial && !detached => Head::Branch { name, oid },
-            _ => return Err(
-                "git status did not report the current branch, so this reading can't be trusted"
+    // Git prints `# branch.head (unknown)` (with `# branch.oid (initial)`)
+    // and still exits 0 when it cannot resolve HEAD at all.
+    if head_name.as_deref() == Some("(unknown)") {
+        return Err("Git couldn't work out this repository's current branch. \
+                    Run `git status` in this folder to see what's wrong."
+            .into());
+    }
+    let head = match (oid, head_name) {
+        (Some(_), Some(name)) if initial && !detached => Head::Unborn { name },
+        (Some(oid), None) if detached && !initial => Head::Detached { oid },
+        (Some(oid), Some(name)) if !initial && !detached => Head::Branch { name, oid },
+        _ => {
+            return Err(
+                "Git status did not report the current branch, so this reading \
+                        can't be trusted. Refresh; if it keeps happening, run `git status` \
+                        in this folder to see what's wrong."
                     .into(),
-            ),
-        };
+            );
+        }
+    };
+    let unborn = matches!(head, Head::Unborn { .. });
 
     let upstream = match (upstream, ahead_behind) {
-        (Some(name), Some((ahead, behind))) => Some(Upstream {
-            name,
-            ahead: Some(ahead),
-            behind: Some(behind),
-            gone: false,
-        }),
-        (Some(name), None) => Some(Upstream {
-            name,
-            ahead: None,
-            behind: None,
-            gone: true,
-        }),
-        (None, Some((a, b))) => {
+        (Some(name), ab) => {
+            let counts = ab.flatten();
+            Some(Upstream {
+                name,
+                ahead: counts.map(|(a, _)| a),
+                behind: counts.map(|(_, b)| b),
+                // Only when no `# branch.ab` line appeared at all: a
+                // malformed one is already in `unparsed`.
+                gone: ab.is_none() && !unborn,
+            })
+        }
+        (None, Some(Some((a, b)))) => {
             // Ahead/behind with no upstream to be ahead of.
             unparsed.push(format!("# branch.ab +{a} -{b}"));
             None
         }
-        (None, None) => None,
+        // A malformed `# branch.ab` is already in `unparsed`.
+        (None, _) => None,
     };
 
     Ok(Status {
@@ -222,7 +238,7 @@ fn parse_header(
     head_name: &mut Option<String>,
     detached: &mut bool,
     upstream: &mut Option<String>,
-    ahead_behind: &mut Option<(u32, u32)>,
+    ahead_behind: &mut Option<Option<(u32, u32)>>,
     stashes: &mut u32,
 ) -> bool {
     let (key, value) = header.split_once(' ').unwrap_or((header, ""));
@@ -257,7 +273,7 @@ fn parse_header(
                     b.strip_prefix('-')?.parse().ok()?,
                 ))
             });
-            *ahead_behind = parsed;
+            *ahead_behind = Some(parsed);
             parsed.is_some()
         }
         "stash" if *stashes == 0 => match value.parse::<u32>() {
@@ -662,6 +678,114 @@ u AA N... 000000 100644 100644 100644 0000000000000000000000000000000000000000 2
         let st = ok(&head("# branch.ab +1 -2\0"));
         assert_eq!(st.upstream, None);
         assert_eq!(st.unparsed, vec!["# branch.ab +1 -2".to_string()]);
+    }
+
+    #[test]
+    fn unresolvable_head_is_an_actionable_error() {
+        let err = parse_status(b"# branch.oid (initial)\0# branch.head (unknown)\0")
+            .expect_err("(unknown) must not look like an unborn branch");
+        assert_eq!(
+            err,
+            "Git couldn't work out this repository's current branch. \
+             Run `git status` in this folder to see what's wrong."
+        );
+    }
+
+    #[test]
+    fn every_error_says_what_to_do() {
+        for bad in [
+            &b""[..],
+            b"# branch.head main\0",
+            b"# branch.oid (initial)\0# branch.head (unknown)\0",
+        ] {
+            let err = parse_status(bad).expect_err("should fail");
+            assert!(
+                err.to_lowercase()
+                    .contains("run `git status` in this folder"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_ahead_behind_is_unparsed_not_gone() {
+        // `+? -?` is what --no-ahead-behind prints.
+        let st = ok(&head("# branch.upstream origin/main\0# branch.ab +? -?\0"));
+        assert_eq!(
+            st.upstream,
+            Some(Upstream {
+                name: "origin/main".into(),
+                ahead: None,
+                behind: None,
+                gone: false
+            })
+        );
+        assert_eq!(st.unparsed, vec!["# branch.ab +? -?".to_string()]);
+    }
+
+    #[test]
+    fn repeated_ahead_behind_after_a_malformed_one_is_unparsed() {
+        let st = ok(&head(
+            "# branch.upstream origin/main\0# branch.ab +? -?\0# branch.ab +1 -0\0",
+        ));
+        let up = st.upstream.expect("upstream");
+        assert_eq!((up.ahead, up.gone), (None, false));
+        assert_eq!(st.unparsed.len(), 2);
+    }
+
+    #[test]
+    fn unborn_branch_with_upstream_is_not_gone() {
+        // A fresh clone of an empty repository.
+        let st = ok(b"# branch.oid (initial)\0# branch.head main\0# branch.upstream origin/main\0");
+        assert!(matches!(st.head, Head::Unborn { .. }));
+        assert_eq!(
+            st.upstream,
+            Some(Upstream {
+                name: "origin/main".into(),
+                ahead: None,
+                behind: None,
+                gone: false
+            })
+        );
+        assert!(st.is_reliable());
+    }
+
+    #[test]
+    fn submodule_intent_to_add_and_rename_to_a_hash_path() {
+        // Captured with git 2.51: a rename to "#lead.txt", an intent-to-add
+        // file (`git add -N`), a submodule with new commits and untracked
+        // content, and an untracked name holding U+F00A.
+        let st = ok(b"# branch.oid bf6c2305807872810bdf63784cad4246dcfdb763\0# branch.head main\0\
+2 R. N... 100644 100644 100644 f384549cbeb481e437091320de6d1f2e15e11b4a f384549cbeb481e437091320de6d1f2e15e11b4a R100 #lead.txt\0mv.txt\0\
+1 .A N... 000000 000000 100644 0000000000000000000000000000000000000000 0000000000000000000000000000000000000000 ita.txt\0\
+1 .M SC.U 160000 160000 160000 f6e9c2ec44ea6187a9bb046812580ccccfab9318 f6e9c2ec44ea6187a9bb046812580ccccfab9318 sm\0\
+? new\xef\x80\x8aline.txt\0");
+        assert_eq!(
+            (st.staged, st.unstaged, st.untracked_items, st.conflicted),
+            (1, 2, 1, 0)
+        );
+        assert!(st.is_reliable(), "{:?}", st.unparsed);
+    }
+
+    #[test]
+    fn every_conflict_code_and_a_staged_submodule() {
+        // Captured with git 2.51: the same repository mid-merge, with the
+        // DD, UA, DU and AU conflict codes and a submodule changed in both
+        // the index and the working tree.
+        let st = ok(b"# branch.oid f9dc417619754cda07abaebcb6b181ec67a61ff4\0# branch.head main\0\
+2 R. N... 100644 100644 100644 f384549cbeb481e437091320de6d1f2e15e11b4a f384549cbeb481e437091320de6d1f2e15e11b4a R100 #lead.txt\0mv.txt\0\
+1 A. N... 000000 100644 100644 0000000000000000000000000000000000000000 0ddf2bae71d08623786db120996eea00b75f8237 ita.txt\0\
+1 MM S..U 160000 160000 160000 f6e9c2ec44ea6187a9bb046812580ccccfab9318 caf6b6e6be9fade24b651edac2bf0fb64660445b sm\0\
+u DD N... 100644 000000 000000 000000 587be6b4c3f93f93c489c0111bba5596147a26cb 0000000000000000000000000000000000000000 0000000000000000000000000000000000000000 a.txt\0\
+u UA N... 000000 000000 100644 100644 0000000000000000000000000000000000000000 0000000000000000000000000000000000000000 587be6b4c3f93f93c489c0111bba5596147a26cb b1.txt\0\
+u DU N... 100644 000000 100644 100644 df967b96a579e45a18b8251732d16804b2e56a55 0000000000000000000000000000000000000000 950b81b7eee953d050aa05a641f8e056c85dd1bd c.txt\0\
+u AU N... 000000 100644 000000 100644 0000000000000000000000000000000000000000 587be6b4c3f93f93c489c0111bba5596147a26cb 0000000000000000000000000000000000000000 m.txt\0\
+? new\xef\x80\x8aline.txt\0");
+        assert_eq!(
+            (st.staged, st.unstaged, st.untracked_items, st.conflicted),
+            (3, 1, 1, 4)
+        );
+        assert!(st.is_reliable(), "{:?}", st.unparsed);
     }
 
     #[test]
