@@ -7,6 +7,9 @@
     "core:window:default",
     "core:event:default",
     "core:app:default",
-    "allow-tools-status"
+    "allow-tools-status",
+    "allow-folders-list",
+    "allow-folders-add",
+    "allow-folders-remove"
   ]
 }

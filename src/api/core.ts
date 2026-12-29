@@ -28,6 +28,11 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
   try {
     return await invoke<T>(command, args);
   } catch (e) {
+    // Commands return { title, action } for errors they understand.
+    if (e && typeof e === "object" && "title" in e && "action" in e) {
+      const { title, action } = e as { title: unknown; action: unknown };
+      throw new CoreError(String(title), String(action));
+    }
     const message = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
     // Tauri's own refusal (ACL), not a git or file permission error.
     if (

@@ -25,15 +25,27 @@ const PROBLEMS = {
 
 type Reply = { ok: unknown } | { err: string } | "never";
 
-async function open(page: Page, reply: Reply, opts: { theme?: string; text?: string } = {}) {
+const SAMPLE_FOLDERS = [
+  { path: "C:\\Users\\Sample\\Desktop", state: "ok" },
+  { path: "D:\\code\\work-in-progress-projects-with-a-long-folder-name", state: "ok" },
+  { path: "E:\\Projects", state: "missing" },
+  { path: "\\\\nas\\repos", state: "unreachable" },
+];
+
+async function open(
+  page: Page,
+  reply: Reply,
+  opts: { theme?: string; text?: string; folders?: unknown[] } = {},
+) {
   await page.addInitScript(
-    ({ reply, theme }) => {
+    ({ reply, theme, folders }) => {
       if (!localStorage.getItem("overlook.theme")) localStorage.setItem("overlook.theme", theme);
       const w = window as unknown as Record<string, unknown>;
       w.__calls = [];
       w.__TAURI_INTERNALS__ = {
         invoke: (cmd: string) => {
           (w.__calls as string[]).push(cmd);
+          if (cmd === "folders_list") return Promise.resolve(folders);
           if (cmd !== "tools_status") return Promise.reject(`unexpected command ${cmd}`);
           return reply === "never"
             ? new Promise(() => {})
@@ -44,7 +56,7 @@ async function open(page: Page, reply: Reply, opts: { theme?: string; text?: str
         transformCallback: () => 0,
       };
     },
-    { reply, theme: opts.theme ?? "dark" },
+    { reply, theme: opts.theme ?? "dark", folders: opts.folders ?? SAMPLE_FOLDERS },
   );
   if (opts.text) {
     // Large text is part of the page from its first byte, as Windows text
@@ -99,15 +111,8 @@ test("setup: all working, dark", async ({ page }) => {
   await open(page, { ok: ALL_GOOD });
   await expect(page.getByText("Signed in as octo-sample")).toBeVisible();
   await expectNoOverflow(page);
-  // At 1100x700 and normal text the whole screen fits without scrolling.
-  const fits = await page.evaluate(() => {
-    const c = document.querySelector(".content")!;
-    return c.scrollHeight <= c.clientHeight;
-  });
-  expect(fits).toBe(true);
-  expect(await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)).toEqual([
-    "tools_status",
-  ]);
+  const calls = await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls);
+  expect([...calls].sort()).toEqual(["folders_list", "tools_status"]);
   await page.screenshot(shot("setup-dark"));
 });
 
@@ -116,6 +121,32 @@ test("setup: all working, light", async ({ page }) => {
   await expect(page.getByText("Signed in as octo-sample")).toBeVisible();
   await expectNoOverflow(page);
   await page.screenshot(shot("setup-light"));
+});
+
+test("folders: empty state", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { folders: [] });
+  await expect(page.getByText("No folders yet")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add folder" })).toHaveCount(1);
+  await expectNoOverflow(page);
+  await page.getByText("No folders yet").scrollIntoViewIfNeeded();
+  await page.screenshot(shot("folders-empty"));
+});
+
+test("folders: list with a missing folder", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD });
+  await expect(page.getByText("Missing")).toBeVisible();
+  await expect(page.locator(".status-chip", { hasText: "Can't reach" })).toBeVisible();
+  await expectNoOverflow(page);
+  await page.locator(".folders-card").scrollIntoViewIfNeeded();
+  await page.screenshot(shot("folders-list"));
+});
+
+test("folders: 200% text still fits", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { text: "200%" });
+  await expect(page.getByText("Missing")).toBeVisible();
+  await expectNoOverflow(page);
+  await page.locator(".folders-card").scrollIntoViewIfNeeded();
+  await page.screenshot(shot("folders-text-200"));
 });
 
 test("setup: problems with actions", async ({ page }) => {
@@ -135,7 +166,7 @@ test("setup: 200% text still fits", async ({ page }) => {
 
 test("setup: loading", async ({ page }) => {
   await open(page, "never");
-  await expect(page.getByRole("status")).toBeAttached();
+  await expect(page.locator(".tools-card .loading-rows")).toBeVisible();
   await page.screenshot(shot("setup-loading"));
 });
 
@@ -199,9 +230,13 @@ test("keyboard: F5 re-checks instead of reloading", async ({ page }) => {
   await expect(page.getByText("Git 2.51.1")).toBeVisible();
   await page.evaluate(() => ((window as unknown as { __marker: number }).__marker = 1));
   await page.keyboard.press("F5");
-  await expect
-    .poll(() => page.evaluate(() => (window as unknown as { __calls: string[] }).__calls.length))
-    .toBe(2);
+  const toolCalls = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { __calls: string[] }).__calls.filter((c) => c === "tools_status")
+          .length,
+    );
+  await expect.poll(toolCalls).toBe(2);
   // Same page: a reload would have dropped the marker.
   expect(await page.evaluate(() => (window as unknown as { __marker?: number }).__marker)).toBe(1);
 });
