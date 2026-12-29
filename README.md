@@ -6,10 +6,10 @@
 [![Read-only](https://img.shields.io/badge/repositories-read%20only-34D399)](#what-it-promises)
 [![License: MIT](https://img.shields.io/badge/license-MIT-B3BAD0)](LICENSE)
 
-A small Windows dashboard that shows the state of your Git repositories at a glance: which branches live **only on this PC**, **only on GitHub** or **on both**, which are already **merged**, and **what is blocking each pull request**, for every repository at once. It is not a Git client. You keep committing and pushing with the tools you already use; Overlook only looks.
+A small Windows dashboard for the state of your Git repositories at a glance. Today it shows every repository's branch, uncommitted changes, ahead/behind and open pull requests with their checks; next it will show which branches live **only on this PC**, **only on GitHub** or **on both**, which are already **merged**, and **what is blocking each pull request**. It is not a Git client. You keep committing and pushing with the tools you already use; Overlook only looks.
 
 <p align="center">
-  <img src="docs/img/repos-dark.png" alt="Overlook's Repositories screen in the dark theme: six repository cards, each with its branch, Clean or a number of changes, In sync or ahead/behind, and its open pull requests with failing or running checks" width="100%">
+  <img src="docs/img/repos-dark.png" alt="Overlook's Repositories screen in the dark theme, with sample repository cards showing each branch, Clean or a number of changes, sync state, stashes, and open pull requests with failing or running checks" width="100%">
 </p>
 
 <p align="center"><b>First release: the Repositories screen.</b> · Shown above with sample data. Pull requests, branches and the commit graph arrive one at a time.</p>
