@@ -125,6 +125,11 @@ const GIT_FORBIDDEN_ANYWHERE: &[&str] = &[
 fn check_git(args: &[&str]) -> Result<(), Refusal> {
     let (sub, rest) = (args[0], &args[1..]);
     for a in rest {
+        // After `rev-parse`, a bare `--git-dir` asks where the git directory
+        // is; it only points git elsewhere when given a value.
+        if sub == "rev-parse" && *a == "--git-dir" {
+            continue;
+        }
         if let Some(bad) = GIT_FORBIDDEN_ANYWHERE.iter().find(|f| is_opt(a, f)) {
             return Err(flag(sub, bad));
         }
@@ -327,6 +332,7 @@ mod tests {
         for args in [
             &["--version"][..],
             &["rev-parse", "--show-toplevel"],
+            &["rev-parse", "--git-dir", "--git-common-dir"],
             &["status", "--porcelain=v2", "--branch", "-z"],
             &["for-each-ref", "--format=%(refname)", "refs/heads"],
             &["log", "--max-count=50", "--format=%H"],
