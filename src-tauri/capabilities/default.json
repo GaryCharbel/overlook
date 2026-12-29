@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Main window: core window events only. App commands are added one by one.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:window:default", "core:event:default", "core:app:default"]
 }

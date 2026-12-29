@@ -13,6 +13,9 @@ cargo fmt --manifest-path src-tauri/Cargo.toml --check
 step "Lint and types"
 npx eslint .
 npx tsc -b
+step "Build frontend (tauri::generate_context! needs dist/)"
+npx vite build --logLevel warn
+step "Clippy"
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -j 2 -- -D warnings
 step "Tests"
 npm test
