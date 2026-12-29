@@ -1,7 +1,7 @@
 import { FolderGit2, FolderSearch, RefreshCw, Settings2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { useRepoGithub } from "../../api/github";
+import { useRepoGithub, type GithubInfo } from "../../api/github";
 import { useRepoStatus } from "../../api/status";
 import { RepoGithubLine } from "./RepoGithubLine";
 import { RepoStatusLine } from "./RepoStatusLine";
@@ -48,6 +48,25 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
   const paths = useMemo(() => data?.repos.map((r) => r.path) ?? [], [data]);
   const status = useRepoStatus(paths);
   const github = useRepoGithub(paths);
+  // The last successful GitHub reading per repository, kept so an offline
+  // refresh shows those counts as old instead of losing them. Updated when
+  // new data arrives (React's "store information from previous renders").
+  type Good = { info: Extract<GithubInfo, { state: "ok" }>; at: number };
+  const [seenGithub, setSeenGithub] = useState(github.data);
+  const [lastGood, setLastGood] = useState(() => new Map<string, Good>());
+  if (github.data && github.data !== seenGithub) {
+    setSeenGithub(github.data);
+    const next = new Map(lastGood);
+    for (const r of github.data.repos) {
+      if (r.github.state === "ok") next.set(r.path, { info: r.github, at: github.data.fetchedAt });
+    }
+    setLastGood(next);
+  }
+  const githubReadOk = github.data?.repos.some((r) => r.github.state !== "failed") ?? false;
+  const githubAllOffline =
+    !!github.data &&
+    github.data.repos.length > 0 &&
+    github.data.repos.every((r) => r.github.state === "failed" && r.github.offline);
   const githubByPath = useMemo(
     () => new Map(github.data?.repos.map((r) => [r.path, r.github]) ?? []),
     [github.data],
@@ -120,7 +139,11 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
               {status.data
                 ? `Status checked at ${formatClock(status.data.checkedAt)}`
                 : `Scanned at ${formatClock(data.scannedAt)}`}
-              {github.data && ` · GitHub data from ${formatWhen(github.data.fetchedAt)}`}
+              {githubAllOffline
+                ? " · GitHub unreachable"
+                : github.data && githubReadOk
+                  ? ` · GitHub data from ${formatWhen(github.data.fetchedAt)}`
+                  : ""}
             </span>
           </div>
 
@@ -225,6 +248,7 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
                     }
                   />
                   <RepoGithubLine
+                    lastGood={lastGood.get(r.path)}
                     github={
                       githubByPath.get(r.path) ??
                       (github.error && !github.data

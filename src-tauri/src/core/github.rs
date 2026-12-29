@@ -211,12 +211,7 @@ pub fn classify_gh_error(stderr: &str) -> GhProblem {
     {
         GhProblem::Offline
     } else {
-        let line = stderr
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .unwrap_or("");
-        GhProblem::Other(line.chars().take(140).collect())
+        GhProblem::Other(crate::core::text::first_line(stderr, 140))
     }
 }
 
