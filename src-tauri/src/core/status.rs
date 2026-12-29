@@ -8,7 +8,8 @@
 //!
 //! Never merge unknown into fine (master-prompt §3): a record this parser
 //! does not understand is kept in `unparsed`, never dropped, so the UI can
-//! show the reading as unreliable.
+//! show the reading as unreliable. The one exception is a `#` header line
+//! with an unknown key, which git's docs say parsers should ignore.
 
 use serde::Serialize;
 
@@ -52,7 +53,7 @@ pub struct Status {
     pub unstaged: u32,
     /// Untracked entries. With the default `--untracked-files=normal` a
     /// wholly untracked folder is one entry.
-    pub untracked: u32,
+    pub untracked_items: u32,
     /// Unmerged entries (`u` records).
     pub conflicted: u32,
     /// Stash entries (`# stash N`; git omits the line when there are none).
@@ -177,7 +178,7 @@ pub fn parse_status(stdout: &[u8]) -> Result<Status, String> {
         upstream,
         staged: s.staged,
         unstaged: s.unstaged,
-        untracked: s.untracked,
+        untracked_items: s.untracked,
         conflicted: s.conflicted,
         stashes: s.stashes,
         unparsed,
@@ -209,9 +210,10 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// Returns false when the header is malformed, repeated or unknown. Git
-/// prints headers only for the flags asked for, so with fixed flags an
-/// unknown header is unexpected output.
+/// Returns false when a known header is malformed or repeated. Unknown
+/// headers are skipped (returns true): git's docs tell parsers to ignore
+/// headers they don't recognise, so a newer git must not make every
+/// repository look unreliable.
 #[allow(clippy::too_many_arguments)]
 fn parse_header(
     header: &str,
@@ -223,9 +225,7 @@ fn parse_header(
     ahead_behind: &mut Option<(u32, u32)>,
     stashes: &mut u32,
 ) -> bool {
-    let Some((key, value)) = header.split_once(' ') else {
-        return false;
-    };
+    let (key, value) = header.split_once(' ').unwrap_or((header, ""));
     match key {
         "branch.oid" if oid.is_none() => {
             if value == "(initial)" {
@@ -267,7 +267,8 @@ fn parse_header(
             }
             _ => false,
         },
-        _ => false,
+        "branch.oid" | "branch.head" | "branch.upstream" | "branch.ab" | "stash" => false,
+        _ => true,
     }
 }
 
@@ -355,7 +356,7 @@ mod tests {
             (
                 st.staged,
                 st.unstaged,
-                st.untracked,
+                st.untracked_items,
                 st.conflicted,
                 st.stashes
             ),
@@ -431,7 +432,7 @@ mod tests {
 1 A. N... 000000 100644 100644 0000000000000000000000000000000000000000 19d9cc8584ac2c7dcf57d2680375e80f099dc481 s.txt\0\
 ?  lead trail .txt \0? dir/\0\
 ? \xc3\xbcn\xc3\xafc\xc3\xb8d\xc3\xa9 \xd1\x84\xd0\xb0\xd0\xb9\xd0\xbb.txt\0");
-        assert_eq!((st.staged, st.unstaged, st.untracked), (1, 1, 3));
+        assert_eq!((st.staged, st.unstaged, st.untracked_items), (1, 1, 3));
         assert!(st.is_reliable(), "{:?}", st.unparsed);
     }
 
@@ -447,7 +448,7 @@ mod tests {
 ? \xc3\xbcn\xc3\xafc\xc3\xb8d\xc3\xa9 \xd1\x84\xd0\xb0\xd0\xb9\xd0\xbb.txt\0");
         // Staged: l.txt, the rename, s.txt. Unstaged: a.txt, l.txt. The
         // rename's original path ("b file.txt") is not a separate entry.
-        assert_eq!((st.staged, st.unstaged, st.untracked), (3, 2, 3));
+        assert_eq!((st.staged, st.unstaged, st.untracked_items), (3, 2, 3));
         assert!(st.is_reliable(), "{:?}", st.unparsed);
     }
 
@@ -470,7 +471,7 @@ mod tests {
 ?  lead trail .txt \0? dir/\0? z.txt\0\
 ? \xc3\xbcn\xc3\xafc\xc3\xb8d\xc3\xa9 \xd1\x84\xd0\xb0\xd0\xb9\xd0\xbb.txt\0",
         );
-        assert_eq!((st.stashes, st.untracked), (3, 4));
+        assert_eq!((st.stashes, st.untracked_items), (3, 4));
         assert!(st.is_reliable());
     }
 
@@ -544,6 +545,7 @@ u AA N... 000000 100644 100644 100644 0000000000000000000000000000000000000000 2
         assert_eq!(json["upstream"]["gone"], true);
         assert!(json["upstream"]["ahead"].is_null());
         assert_eq!(json["stashes"], 0);
+        assert_eq!(json["untrackedItems"], 0);
         assert!(json["unparsed"].as_array().unwrap().is_empty());
     }
 
@@ -587,7 +589,8 @@ u AA N... 000000 100644 100644 100644 0000000000000000000000000000000000000000 2
             "# stash many",
             "# stash 0",
             "# branch.upstream ",
-            "# something.new 1",
+            "# branch.upstream",
+            "# stash",
             "#nospace",
             "random text",
             "",
@@ -596,11 +599,23 @@ u AA N... 000000 100644 100644 100644 0000000000000000000000000000000000000000 2
             assert_eq!(st.unparsed, vec![bad.to_string()], "input: {bad:?}");
             assert!(!st.is_reliable());
             assert_eq!(
-                (st.staged, st.unstaged, st.untracked, st.conflicted),
+                (st.staged, st.unstaged, st.untracked_items, st.conflicted),
                 (0, 0, 0, 0),
                 "{bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn unknown_headers_are_ignored_as_git_documents() {
+        // A newer git may add headers; that alone must not make the reading
+        // unreliable. Known headers around them still count.
+        let st = ok(&head(
+            "# something.new 1\0# branch.upstream origin/main\0# branch.ab +2 -0\0# bare\0? a.txt\0",
+        ));
+        assert!(st.is_reliable(), "{:?}", st.unparsed);
+        assert_eq!(st.upstream.expect("upstream").ahead, Some(2));
+        assert_eq!(st.untracked_items, 1);
     }
 
     #[test]
@@ -616,13 +631,13 @@ u AA N... 000000 100644 100644 100644 0000000000000000000000000000000000000000 2
         let rec = "2 R. N... 100644 100644 100644 f719efd430d52bcfc8566a43b2eb655688d38871 f719efd430d52bcfc8566a43b2eb655688d38871 X9 new.txt";
         let st = ok(&head(&format!("{rec}\0? u.txt\0")));
         assert_eq!(st.unparsed, vec![rec.to_string()]);
-        assert_eq!(st.untracked, 1);
+        assert_eq!(st.untracked_items, 1);
     }
 
     #[test]
     fn output_without_final_nul_keeps_the_last_record_as_unparsed() {
         let st = ok(&head("? a.txt\0? cut-off"));
-        assert_eq!(st.untracked, 1);
+        assert_eq!(st.untracked_items, 1);
         assert_eq!(st.unparsed, vec!["? cut-off".to_string()]);
     }
 
@@ -654,7 +669,7 @@ u AA N... 000000 100644 100644 100644 0000000000000000000000000000000000000000 2
         let mut bytes = head("");
         bytes.extend_from_slice(b"? ok\xff.txt\0\xff\xfe\0");
         let st = ok(&bytes);
-        assert_eq!(st.untracked, 1);
+        assert_eq!(st.untracked_items, 1);
         assert_eq!(st.unparsed, vec!["\u{fffd}\u{fffd}".to_string()]);
     }
 }
