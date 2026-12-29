@@ -19,6 +19,9 @@ pub fn run() {
     let runner: SharedRunner = Arc::new(SystemRunner::default());
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // Used only from Rust by pull_open; no opener permission is granted
+        // to the webview.
+        .plugin(tauri_plugin_opener::init())
         .manage(runner)
         .setup(|app| {
             // %APPDATA%\dev.overlook.app\settings.json: Overlook's only file.
@@ -35,6 +38,7 @@ pub fn run() {
             commands::repos_discover,
             commands::repos_status,
             commands::repos_github,
+            commands::pull_open,
         ])
         .run(tauri::generate_context!())
         .expect("Overlook could not start its window");

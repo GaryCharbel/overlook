@@ -97,6 +97,26 @@
   color: var(--text);
   font-weight: 800;
 }
+/* The title opens the pull request on GitHub. */
+.pr-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 800;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.pr-open:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.pr-open-icon {
+  margin-left: 0.35em;
+  color: var(--text-muted);
+  vertical-align: -0.05em;
+}
 .pr-where {
   display: block;
   color: var(--text-muted);

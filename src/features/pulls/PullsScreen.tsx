@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  ExternalLink,
   FolderSearch,
   GitPullRequest,
   RefreshCw,
@@ -12,6 +13,7 @@ import { CoreError } from "../../api/core";
 import { useGithubLastGood, useRepoGithub } from "../../api/github";
 import { useRepos } from "../../api/repos";
 import { useGithubLogin } from "../../api/tools";
+import { openPull } from "../../api/pulls";
 import {
   Button,
   Card,
@@ -57,6 +59,22 @@ export function PullsScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
   const login = useGithubLogin() ?? null;
   const [query, setQuery] = useState("");
   const [mineOnly, setMineOnly] = useState(false);
+  // Why the last "open on GitHub" failed, until the next one works.
+  const [openError, setOpenError] = useState<{ title: string; action: string } | null>(null);
+  const open = (url: string) => {
+    openPull(url).then(
+      () => setOpenError(null),
+      (e: unknown) =>
+        setOpenError(
+          e instanceof CoreError
+            ? { title: e.message, action: e.action }
+            : {
+                title: "Overlook couldn't open the browser",
+                action: "Try again. If it keeps failing, restart Overlook.",
+              },
+        ),
+    );
+  };
 
   const collected = useMemo(() => {
     const byPath = new Map(github.data?.repos.map((r) => [r.path, r.github]) ?? []);
@@ -199,6 +217,15 @@ export function PullsScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
           </Tooltip>
         </div>
 
+        {openError && (
+          <div className="notice notice-warning" role="alert">
+            <p className="tool-problem">{openError.title}</p>
+            <p className="tool-action">
+              <RichText text={openError.action} />
+            </p>
+          </div>
+        )}
+
         {failedCount > 0 && (
           <div className="notice notice-warning" role="alert">
             <p className="tool-problem">
@@ -282,7 +309,7 @@ export function PullsScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
                   </thead>
                   <tbody>
                     {groups[key].map((row) => (
-                      <PullRow key={`${row.repoPath}#${row.pr.number}`} row={row} />
+                      <PullRow key={`${row.repoPath}#${row.pr.number}`} row={row} onOpen={open} />
                     ))}
                   </tbody>
                 </table>
@@ -349,7 +376,7 @@ export function PullsScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
   );
 }
 
-function PullRow({ row }: { row: PrRow }) {
+function PullRow({ row, onOpen }: { row: PrRow; onOpen: (url: string) => void }) {
   const { pr } = row;
   // The checks total, unless a reason already speaks about the checks.
   const checksSaid =
@@ -361,7 +388,13 @@ function PullRow({ row }: { row: PrRow }) {
   return (
     <tr>
       <th scope="row">
-        <span className="pr-title">{pr.title || "(no title)"}</span>
+        <Tooltip content="Open on GitHub">
+          <button type="button" className="pr-title pr-open" onClick={() => onOpen(pr.url)}>
+            {pr.title || "(no title)"}
+            <ExternalLink aria-hidden size="0.85em" className="pr-open-icon" />
+            <span className="visually-hidden"> (opens on GitHub)</span>
+          </button>
+        </Tooltip>
         <span className="pr-where">
           {row.repo} <span className="cell-num">#{pr.number}</span>
           <span className="pr-branch">

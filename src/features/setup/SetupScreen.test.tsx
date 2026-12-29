@@ -894,4 +894,29 @@ describe("Pull requests screen", () => {
     const title = await screen.findByRole("heading", { name: "Pull requests", level: 1 });
     await waitFor(() => expect(document.activeElement).toBe(title));
   });
+
+  it("opens a pull request on GitHub from its title, and says why if it can't", async () => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "pull_open") return null;
+      return allGood;
+    });
+    await showPulls([{ path: "C:\\Sample\\app", github: ok(appPulls) }]);
+    fireEvent.click(await screen.findByRole("button", { name: /^Add search/ }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("pull_open", {
+        url: "https://github.com/octo-org/app/pull/1",
+      }),
+    );
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "pull_open")
+        throw {
+          title: "Windows couldn't open the browser (no handler)",
+          action: "Check that a default browser is set in Windows Settings.",
+        };
+      return allGood;
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Fix login/ }));
+    expect(await screen.findByText(/Windows couldn't open the browser/)).toBeTruthy();
+    expect(screen.getByText(/default browser is set/)).toBeTruthy();
+  });
 });
