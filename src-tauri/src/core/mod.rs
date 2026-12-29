@@ -1,3 +1,4 @@
+pub mod branches;
 pub mod discovery;
 pub mod folders;
 pub mod github;
