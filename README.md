@@ -1,7 +1,7 @@
 # Overlook
 
 [![CI](https://github.com/GaryCharbel/overlook/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/GaryCharbel/overlook/actions/workflows/ci.yml)
-[![Status: in development](https://img.shields.io/badge/status-in%20development-FFB224)](#roadmap)
+[![Latest release](https://img.shields.io/github/v/release/GaryCharbel/overlook?label=release&color=FFB224)](https://github.com/GaryCharbel/overlook/releases/latest)
 [![Windows only](https://img.shields.io/badge/platform-Windows-0E121E)](#build-it)
 [![Read-only](https://img.shields.io/badge/repositories-read%20only-34D399)](#what-it-promises)
 [![License: MIT](https://img.shields.io/badge/license-MIT-B3BAD0)](LICENSE)
@@ -9,21 +9,28 @@
 A small Windows dashboard that shows the state of your Git repositories at a glance: which branches live **only on this PC**, **only on GitHub** or **on both**, which are already **merged**, and **what is blocking each pull request**, for every repository at once. It is not a Git client. You keep committing and pushing with the tools you already use; Overlook only looks.
 
 <p align="center">
-  <img src="docs/img/setup-dark.png" alt="Overlook's Setup screen in the dark theme: Git, the GitHub CLI and the GitHub sign-in, each marked Working with a green chip" width="100%">
+  <img src="docs/img/repos-dark.png" alt="Overlook's Repositories screen in the dark theme: six repository cards, each with its branch, Clean or a number of changes, In sync or ahead/behind, and its open pull requests with failing or running checks" width="100%">
 </p>
 
-<p align="center"><b>In development: nothing to install yet.</b> · The foundation is done (the Setup screen above, shown with sample data). Repositories, pull requests, branches and the commit graph arrive one at a time.</p>
+<p align="center"><b>First release: the Repositories screen.</b> · Shown above with sample data. Pull requests, branches and the commit graph arrive one at a time.</p>
 
-## What it will do
+<p align="center"><a href="https://github.com/GaryCharbel/overlook/releases/latest"><b>⬇ Download for Windows</b></a></p>
+
+## What it does
 
 | | Screen | What it shows |
 |:-:|---|---|
-| 1 | **Repositories** | One card per repository under the folders you choose: current branch, uncommitted changes, open pull requests and failing checks |
-| 2 | **Pull requests** | Title, branch, checks (passed, running, failed), conflicts, and in plain words what is blocking each one |
-| 3 | **Branches** | A table labelled **this PC**, **GitHub** or **both**; merged or not; commits ahead of and behind your working branch; last commit; open in another worktree. Search, filters and sorting |
-| 4 | **Commit graph** | Coloured lines for recent history, with branch names |
+| ✅ | **Repositories** | One card per repository under the folders you choose: branch, uncommitted changes, conflicts, stashes, ahead/behind its upstream, open pull requests and failing or running checks |
+| ✅ | **Setup** | Whether Git and the GitHub CLI are installed and signed in, with exactly what to do when something is missing, and the folders Overlook looks in |
+| 🗓️ | **Pull requests** | Title, branch, checks (passed, running, failed), conflicts, and in plain words what is blocking each one |
+| 🗓️ | **Branches** | A table labelled **this PC**, **GitHub** or **both**; merged or not; commits ahead of and behind your working branch; last commit; open in another worktree. Search, filters and sorting |
+| 🗓️ | **Commit graph** | Coloured lines for recent history, with branch names |
 
-The **Setup** screen is already here: it checks that Git and the GitHub CLI are installed and signed in, and tells you exactly what to do when something is missing.
+## Install
+
+Download `Overlook_…_x64-setup.exe` from the [latest release](https://github.com/GaryCharbel/overlook/releases/latest) and run it. It installs for your user only. The installer isn't code-signed yet, so Windows SmartScreen may warn the first time: choose **More info → Run anyway**.
+
+Overlook needs [Git for Windows](https://git-scm.com/). For pull requests and checks it also uses the [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`; without it, everything on your PC still shows.
 
 ## Why
 
@@ -71,8 +78,8 @@ flowchart LR
     SRC --> CORE[Core<br/>pure parsers and rules]
 ```
 
-- **Core** is pure Rust: the read-only policy, credential stripping, and parsers for what Git and the GitHub CLI print. The branch and pull-request rules will live here too. No processes, no files, fully unit-tested.
-- **Sources** are the only place a process starts or a file is read. The runner is tested against temporary repositories the tests create, never real ones; readers are tested with a fake runner.
+- **Core** is pure Rust: the read-only policy, credential stripping, the folder rules, and parsers for what Git and the GitHub CLI print (`git status`, remotes, pull requests and checks). No processes, no files, fully unit-tested.
+- **Sources** are the only place a process starts or a file is read. Readers are tested against temporary repositories the tests create, never real ones, with a fake GitHub CLI so tests never call GitHub. Paths are resolved before any read, so nothing outside your chosen folders is ever touched, even through a junction.
 - **The window can call only a short list of commands**, each one listed and granted on purpose. It cannot start processes or touch files itself.
 - **Screens** never parse Git output; they get typed data and show loading, empty and error states for every view.
 
@@ -95,7 +102,7 @@ Built one part at a time: a part ships only when it is finished, reviewed and te
 | | Milestone | What it covers |
 |:-:|---|---|
 | ✅ | **M0 · Foundation** | Project, read-only command runner, tools check, app shell, dark and light themes, the Setup screen |
-| 🗓️ | **M1 · Repositories** | Find repositories under your folders, local status, repository cards, GitHub counts |
+| ✅ | **M1 · Repositories** (v0.2.0) | Find repositories under your folders, local status, repository cards, GitHub counts |
 | 🗓️ | **M2 · Pull requests** | Pull requests and checks, and what blocks each one |
 | 🗓️ | **M3 · Branches** | The branch table with search, filters and sorting, and the fetch button |
 | 🗓️ | **M4 · Commit graph** | Coloured history lines with branch names |
