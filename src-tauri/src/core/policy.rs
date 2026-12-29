@@ -1,7 +1,9 @@
 //! The read-only command policy (master-prompt §1).
 //!
-//! Every process Overlook starts is checked here first. Only commands that
-//! read are allowed. Anything not listed is refused, so a new subcommand or
+//! Every process Overlook starts is checked here first. The policy is a
+//! strict allowlist: for each allowed command, every flag must be listed
+//! (with whether it takes a value) and positionals are counted. Anything not
+//! listed is refused, including short-flag clusters like `-iXPOST`, so a new
 //! flag has to be added on purpose (with the owner's approval).
 //!
 //! `args` are the arguments after the program name, as the runner will pass
@@ -53,7 +55,7 @@ impl fmt::Display for Refusal {
         match self {
             Refusal::Empty => write!(f, "no command given"),
             Refusal::NulByte => write!(f, "an argument contains a NUL byte"),
-            Refusal::Subcommand(s) => write!(f, "'{s}' is not a read-only command"),
+            Refusal::Subcommand(s) => write!(f, "'{s}' is not an allowed read-only command"),
             Refusal::Flag { command, flag } => {
                 write!(f, "'{flag}' is not allowed with '{command}'")
             }
@@ -63,6 +65,93 @@ impl fmt::Display for Refusal {
 }
 
 impl std::error::Error for Refusal {}
+
+/// How one flag may appear.
+#[derive(Clone, Copy)]
+enum F {
+    /// Exactly this token, e.g. `--porcelain`.
+    Bare(&'static str),
+    /// `--name=value` in one token, any value, e.g. `--format=%(refname)`.
+    Eq(&'static str),
+    /// `--name=value` in one token, value from a fixed set.
+    EqOneOf(&'static str, &'static [&'static str]),
+    /// This token followed by a separate value token, e.g. `--json fields`.
+    Val(&'static str),
+}
+
+/// The allowed shape of one command.
+struct Spec {
+    name: &'static str,
+    flags: &'static [F],
+    min_pos: usize,
+    max_pos: usize,
+}
+
+/// Splits `rest` into positionals while checking every flag against `spec`.
+/// Positionals may not start with `-`, and `--` is refused, so a flag can
+/// never hide as a positional.
+fn parse<'a>(spec: &Spec, rest: &[&'a str]) -> Result<Vec<&'a str>, Refusal> {
+    let mut pos = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        let a = rest[i];
+        if a.starts_with('-') {
+            let mut matched = false;
+            for f in spec.flags {
+                match *f {
+                    F::Bare(n) if a == n => matched = true,
+                    F::Eq(n) => {
+                        if a.strip_prefix(n).is_some_and(|v| v.starts_with('=')) {
+                            matched = true;
+                        }
+                    }
+                    F::EqOneOf(n, values) => {
+                        if let Some(v) = a.strip_prefix(n).and_then(|v| v.strip_prefix('=')) {
+                            matched = values.contains(&v);
+                        }
+                    }
+                    F::Val(n) if a == n => {
+                        if i + 1 >= rest.len() {
+                            return Err(Refusal::Shape {
+                                command: spec.name.into(),
+                                reason: "a flag is missing its value",
+                            });
+                        }
+                        i += 1;
+                        matched = true;
+                    }
+                    _ => {}
+                }
+                if matched {
+                    break;
+                }
+            }
+            if !matched {
+                return Err(Refusal::Flag {
+                    command: spec.name.into(),
+                    flag: a.into(),
+                });
+            }
+        } else {
+            pos.push(a);
+        }
+        i += 1;
+    }
+    if pos.len() < spec.min_pos || pos.len() > spec.max_pos {
+        return Err(Refusal::Shape {
+            command: spec.name.into(),
+            reason: "wrong number of arguments",
+        });
+    }
+    Ok(pos)
+}
+
+fn shape(command: &str, reason: &'static str) -> Refusal {
+    Refusal::Shape {
+        command: command.to_string(),
+        reason,
+    }
+}
 
 pub fn check(tool: Tool, args: &[&str]) -> Result<(), Refusal> {
     if args.is_empty() {
@@ -77,242 +166,383 @@ pub fn check(tool: Tool, args: &[&str]) -> Result<(), Refusal> {
     }
 }
 
-fn flag(command: &str, flag: &str) -> Refusal {
-    Refusal::Flag {
-        command: command.to_string(),
-        flag: flag.to_string(),
-    }
-}
-
-fn shape(command: &str, reason: &'static str) -> Refusal {
-    Refusal::Shape {
-        command: command.to_string(),
-        reason,
-    }
-}
-
-/// True when `arg` is `name` or `name=value`.
-fn is_opt(arg: &str, name: &str) -> bool {
-    arg == name
-        || arg
-            .strip_prefix(name)
-            .is_some_and(|rest| rest.starts_with('='))
-}
-
-fn positionals<'a>(rest: &[&'a str]) -> Vec<&'a str> {
-    rest.iter()
-        .copied()
-        .filter(|a| !a.starts_with('-'))
-        .collect()
-}
-
 // ---------------------------------------------------------------- git
 
-/// Flags refused on every git subcommand: they write files, run external
-/// programs, or point git at another repository or config.
-const GIT_FORBIDDEN_ANYWHERE: &[&str] = &[
-    "--output",
-    "--ext-diff",
-    "--textconv",
-    "--exec",
-    "--upload-pack",
-    "--receive-pack",
-    "--git-dir",
-    "--work-tree",
-    "--exec-path",
-];
+const MANY: usize = 16;
+
+const REV_PARSE: Spec = Spec {
+    name: "git rev-parse",
+    flags: &[
+        F::Bare("--show-toplevel"),
+        F::Bare("--git-dir"),
+        F::Bare("--git-common-dir"),
+        F::Bare("--is-inside-work-tree"),
+        F::Bare("--is-bare-repository"),
+        F::Bare("--abbrev-ref"),
+        F::Bare("--symbolic-full-name"),
+        F::Bare("--verify"),
+        F::Bare("--quiet"),
+        F::Bare("-q"),
+        F::Bare("--short"),
+        F::Eq("--short"),
+    ],
+    min_pos: 0,
+    max_pos: MANY,
+};
+
+const STATUS: Spec = Spec {
+    name: "git status",
+    flags: &[
+        F::Bare("--porcelain"),
+        F::EqOneOf("--porcelain", &["v1", "v2"]),
+        F::Bare("--branch"),
+        F::Bare("-b"),
+        F::Bare("-z"),
+        F::Bare("--show-stash"),
+        F::Bare("--no-renames"),
+        F::EqOneOf("--untracked-files", &["no", "normal", "all"]),
+        F::EqOneOf(
+            "--ignore-submodules",
+            &["none", "untracked", "dirty", "all"],
+        ),
+    ],
+    min_pos: 0,
+    max_pos: 0,
+};
+
+const FOR_EACH_REF: Spec = Spec {
+    name: "git for-each-ref",
+    flags: &[
+        F::Eq("--format"),
+        F::Eq("--sort"),
+        F::Eq("--count"),
+        F::Eq("--merged"),
+        F::Eq("--no-merged"),
+        F::Eq("--contains"),
+        F::Eq("--points-at"),
+    ],
+    min_pos: 0,
+    max_pos: MANY,
+};
+
+const LOG: Spec = Spec {
+    name: "git log",
+    flags: &[
+        F::Eq("--format"),
+        F::Eq("--pretty"),
+        F::Eq("--max-count"),
+        F::Eq("--date"),
+        F::Eq("--since"),
+        F::Eq("--until"),
+        F::Eq("--decorate-refs"),
+        F::EqOneOf("--decorate", &["no", "short", "full"]),
+        F::Bare("--topo-order"),
+        F::Bare("--date-order"),
+        F::Bare("--parents"),
+        F::Bare("--first-parent"),
+        F::Bare("--all"),
+        F::Bare("--branches"),
+        F::Bare("--remotes"),
+        F::Bare("--tags"),
+        F::Bare("--no-merges"),
+        F::Bare("--merges"),
+        F::Bare("--left-right"),
+        F::Bare("--cherry-mark"),
+        F::Bare("--cherry-pick"),
+        F::Bare("--boundary"),
+        F::Bare("--ancestry-path"),
+        F::Bare("--simplify-by-decoration"),
+        F::Bare("-z"),
+    ],
+    min_pos: 0,
+    max_pos: MANY,
+};
+
+const REV_LIST: Spec = Spec {
+    name: "git rev-list",
+    flags: &[
+        F::Bare("--count"),
+        F::Bare("--left-right"),
+        F::Eq("--max-count"),
+        F::Bare("--all"),
+        F::Bare("--branches"),
+        F::Bare("--remotes"),
+        F::Bare("--no-merges"),
+        F::Bare("--first-parent"),
+        F::Bare("--cherry-mark"),
+        F::Bare("--cherry-pick"),
+        F::Bare("--topo-order"),
+        F::Bare("--parents"),
+        F::Bare("--timestamp"),
+    ],
+    min_pos: 1,
+    max_pos: MANY,
+};
+
+const MERGE_BASE: Spec = Spec {
+    name: "git merge-base",
+    flags: &[F::Bare("--is-ancestor"), F::Bare("--all")],
+    min_pos: 2,
+    max_pos: MANY,
+};
+
+const SHOW_REF: Spec = Spec {
+    name: "git show-ref",
+    flags: &[
+        F::Bare("--verify"),
+        F::Bare("--quiet"),
+        F::Bare("-q"),
+        F::Bare("--heads"),
+        F::Bare("--branches"),
+        F::Bare("--tags"),
+        F::Bare("--hash"),
+        F::Bare("--head"),
+        F::Bare("--exists"),
+    ],
+    min_pos: 0,
+    max_pos: MANY,
+};
+
+const SYMBOLIC_REF: Spec = Spec {
+    name: "git symbolic-ref",
+    flags: &[F::Bare("-q"), F::Bare("--quiet"), F::Bare("--short")],
+    // Two positionals (`symbolic-ref HEAD refs/heads/x`) would write.
+    min_pos: 1,
+    max_pos: 1,
+};
+
+const WORKTREE_LIST: Spec = Spec {
+    name: "git worktree list",
+    flags: &[
+        F::Bare("--porcelain"),
+        F::Bare("-z"),
+        F::Bare("-v"),
+        F::Bare("--verbose"),
+    ],
+    min_pos: 0,
+    max_pos: 0,
+};
+
+const REMOTE_GET_URL: Spec = Spec {
+    name: "git remote get-url",
+    flags: &[F::Bare("--push"), F::Bare("--all")],
+    min_pos: 1,
+    max_pos: 1,
+};
+
+const CONFIG: Spec = Spec {
+    name: "git config",
+    flags: &[
+        F::Val("--get"),
+        F::Val("--get-all"),
+        F::Val("--get-regexp"),
+        F::Bare("-z"),
+        F::Bare("--null"),
+    ],
+    min_pos: 0,
+    max_pos: 0,
+};
+
+/// Config keys Overlook may read: remotes and branch tracking only. Never
+/// credentials, http headers or anything else that can hold a secret.
+const CONFIG_KEY_PREFIXES: &[&str] = &["remote.", "branch.", "^remote\\.", "^branch\\."];
+const CONFIG_KEYS: &[&str] = &["init.defaultbranch", "core.bare"];
+const CONFIG_SECRET_WORDS: &[&str] = &["credential", "extraheader", "token", "password"];
 
 fn check_git(args: &[&str]) -> Result<(), Refusal> {
     let (sub, rest) = (args[0], &args[1..]);
-    for a in rest {
-        // After `rev-parse`, a bare `--git-dir` asks where the git directory
-        // is; it only points git elsewhere when given a value.
-        if sub == "rev-parse" && *a == "--git-dir" {
-            continue;
-        }
-        if let Some(bad) = GIT_FORBIDDEN_ANYWHERE.iter().find(|f| is_opt(a, f)) {
-            return Err(flag(sub, bad));
-        }
-    }
     match sub {
         "--version" => {
             if rest.is_empty() {
                 Ok(())
             } else {
-                Err(shape(sub, "takes no arguments"))
+                Err(shape("git --version", "takes no arguments"))
             }
         }
-        "rev-parse" | "status" | "for-each-ref" | "log" | "rev-list" | "merge-base"
-        | "show-ref" => Ok(()),
-        "symbolic-ref" => {
-            for a in rest.iter().filter(|a| a.starts_with('-')) {
-                if !matches!(*a, "-q" | "--quiet" | "--short") {
-                    return Err(flag(sub, a));
-                }
-            }
-            // Two positionals (`symbolic-ref HEAD refs/heads/x`) would write.
-            if positionals(rest).len() == 1 {
-                Ok(())
-            } else {
-                Err(shape(sub, "only the one-name read form is allowed"))
-            }
-        }
+        "rev-parse" => parse(&REV_PARSE, rest).map(drop),
+        "status" => parse(&STATUS, rest).map(drop),
+        "for-each-ref" => parse(&FOR_EACH_REF, rest).map(drop),
+        "log" => parse(&LOG, rest).map(drop),
+        "rev-list" => parse(&REV_LIST, rest).map(drop),
+        "merge-base" => parse(&MERGE_BASE, rest).map(drop),
+        "show-ref" => parse(&SHOW_REF, rest).map(drop),
+        "symbolic-ref" => parse(&SYMBOLIC_REF, rest).map(drop),
         "config" => check_git_config(rest),
         "worktree" => match rest.first() {
-            Some(&"list") => {
-                for a in &rest[1..] {
-                    if !matches!(*a, "--porcelain" | "-z" | "-v" | "--verbose") {
-                        return Err(flag("worktree list", a));
-                    }
-                }
-                Ok(())
-            }
-            _ => Err(shape(sub, "only 'worktree list' is allowed")),
+            Some(&"list") => parse(&WORKTREE_LIST, &rest[1..]).map(drop),
+            _ => Err(shape("git worktree", "only 'worktree list' is allowed")),
         },
         "remote" => match rest {
             [] | ["-v"] | ["--verbose"] => Ok(()),
-            ["get-url", more @ ..] => {
-                for a in more.iter().filter(|a| a.starts_with('-')) {
-                    if !matches!(*a, "--push" | "--all") {
-                        return Err(flag("remote get-url", a));
-                    }
-                }
-                if positionals(more).len() == 1 {
-                    Ok(())
-                } else {
-                    Err(shape("remote get-url", "needs exactly one remote name"))
-                }
-            }
-            _ => Err(shape(sub, "only listing remotes and 'get-url' are allowed")),
+            ["get-url", more @ ..] => parse(&REMOTE_GET_URL, more).map(drop),
+            _ => Err(shape(
+                "git remote",
+                "only listing remotes and 'get-url' are allowed",
+            )),
         },
         other => Err(Refusal::Subcommand(format!("git {other}"))),
     }
 }
 
+/// Exactly one of `--get <key>`, `--get-all <key>`, `--get-regexp <pattern>`,
+/// with the key limited to remote and branch settings.
 fn check_git_config(rest: &[&str]) -> Result<(), Refusal> {
-    const READ_FLAGS: &[&str] = &["--get", "--get-all", "--get-regexp", "--list", "-l"];
-    const WRITE_FLAGS: &[&str] = &[
-        "--add",
-        "--unset",
-        "--unset-all",
-        "--replace-all",
-        "--rename-section",
-        "--remove-section",
-        "--edit",
-        "-e",
-    ];
-    const WRITE_VERBS: &[&str] = &["set", "unset", "rename-section", "remove-section", "edit"];
-
-    if let Some(bad) = rest
+    parse(&CONFIG, rest)?;
+    let reads: Vec<usize> = rest
         .iter()
-        .find(|a| WRITE_FLAGS.iter().any(|w| is_opt(a, w)))
+        .enumerate()
+        .filter(|(_, a)| matches!(**a, "--get" | "--get-all" | "--get-regexp"))
+        .map(|(i, _)| i)
+        .collect();
+    let [i] = reads.as_slice() else {
+        return Err(shape(
+            "git config",
+            "needs exactly one --get, --get-all or --get-regexp",
+        ));
+    };
+    let key = rest[i + 1].to_ascii_lowercase();
+    if CONFIG_SECRET_WORDS.iter().any(|w| key.contains(w)) {
+        return Err(shape("git config", "that key can hold a secret"));
+    }
+    if CONFIG_KEYS.contains(&key.as_str()) || CONFIG_KEY_PREFIXES.iter().any(|p| key.starts_with(p))
     {
-        return Err(flag("config", bad));
-    }
-    // New-style verbs (`git config get <key>`, `git config list`).
-    match positionals(rest).first() {
-        Some(v) if WRITE_VERBS.contains(v) => return Err(flag("config", v)),
-        Some(&"get") | Some(&"list") => return Ok(()),
-        _ => {}
-    }
-    if rest.iter().any(|a| READ_FLAGS.contains(a)) {
         Ok(())
     } else {
-        // `git config key value` writes; only explicit read forms pass.
         Err(shape(
-            "config",
-            "only --get, --get-all, --get-regexp and --list are allowed",
+            "git config",
+            "only remote.* and branch.* settings may be read",
         ))
     }
 }
 
 // ----------------------------------------------------------------- gh
 
+const JQ: [F; 2] = [F::Val("--jq"), F::Val("-q")];
+
+const GH_PR_LIST: Spec = Spec {
+    name: "gh pr list",
+    flags: &[
+        F::Val("--json"),
+        F::Val("--state"),
+        F::Val("-s"),
+        F::Val("--limit"),
+        F::Val("-L"),
+        F::Val("--head"),
+        F::Val("-H"),
+        F::Val("--base"),
+        F::Val("-B"),
+        F::Val("--author"),
+        F::Val("--search"),
+        F::Val("--repo"),
+        F::Val("-R"),
+        JQ[0],
+        JQ[1],
+    ],
+    min_pos: 0,
+    max_pos: 0,
+};
+
+const GH_PR_VIEW: Spec = Spec {
+    name: "gh pr view",
+    flags: &[
+        F::Val("--json"),
+        F::Val("--repo"),
+        F::Val("-R"),
+        JQ[0],
+        JQ[1],
+    ],
+    min_pos: 0,
+    max_pos: 1,
+};
+
+const GH_PR_CHECKS: Spec = Spec {
+    name: "gh pr checks",
+    flags: &[
+        F::Val("--json"),
+        F::Bare("--required"),
+        F::Val("--repo"),
+        F::Val("-R"),
+        JQ[0],
+        JQ[1],
+    ],
+    min_pos: 0,
+    max_pos: 1,
+};
+
+const GH_REPO_VIEW: Spec = Spec {
+    name: "gh repo view",
+    flags: &[F::Val("--json"), JQ[0], JQ[1]],
+    min_pos: 0,
+    max_pos: 1,
+};
+
+const GH_API: Spec = Spec {
+    name: "gh api",
+    flags: &[
+        F::Bare("--paginate"),
+        F::Bare("--slurp"),
+        F::Bare("--silent"),
+        F::Bare("-i"),
+        F::Bare("--include"),
+        F::Val("--cache"),
+        F::Val("-H"),
+        F::Val("--header"),
+        F::Val("-X"),
+        F::Val("--method"),
+        JQ[0],
+        JQ[1],
+    ],
+    min_pos: 1,
+    max_pos: 1,
+};
+
+/// REST paths Overlook may read on github.com.
+const GH_API_PREFIXES: &[&str] = &["repos/", "user", "users/", "orgs/", "rate_limit"];
+
 fn check_gh(args: &[&str]) -> Result<(), Refusal> {
     match args {
         ["--version"] => Ok(()),
-        ["auth", "status", rest @ ..] => {
-            if let Some(bad) = rest
-                .iter()
-                .find(|a| is_opt(a, "--show-token") || **a == "-t")
-            {
-                return Err(flag("gh auth status", bad));
-            }
-            Ok(())
-        }
-        ["pr", sub @ ("list" | "view" | "checks"), rest @ ..] => {
-            let command = format!("gh pr {sub}");
-            if let Some(bad) = rest
-                .iter()
-                .find(|a| is_opt(a, "--web") || **a == "-w" || is_opt(a, "--watch"))
-            {
-                return Err(flag(&command, bad));
-            }
-            Ok(())
-        }
-        ["repo", "view", rest @ ..] => {
-            if let Some(bad) = rest.iter().find(|a| is_opt(a, "--web") || **a == "-w") {
-                return Err(flag("gh repo view", bad));
-            }
-            Ok(())
-        }
+        // One exact form: it never includes the token.
+        ["auth", "status", "--json", "hosts"] => Ok(()),
+        ["pr", "list", rest @ ..] => parse(&GH_PR_LIST, rest).map(drop),
+        ["pr", "view", rest @ ..] => parse(&GH_PR_VIEW, rest).map(drop),
+        ["pr", "checks", rest @ ..] => parse(&GH_PR_CHECKS, rest).map(drop),
+        ["repo", "view", rest @ ..] => parse(&GH_REPO_VIEW, rest).map(drop),
         ["api", rest @ ..] => check_gh_api(rest),
-        _ => Err(Refusal::Subcommand(format!("gh {}", args.join(" ")))),
+        _ => Err(Refusal::Subcommand(format!(
+            "gh {}",
+            args.iter().take(2).copied().collect::<Vec<_>>().join(" ")
+        ))),
     }
 }
 
-/// `gh api` is allowed for GET requests only: no method other than GET and
-/// no request body (fields or input switch gh to POST).
+/// `gh api`: GET only, no request body, only `Accept` headers, and only a
+/// relative REST path on github.com (no full URLs, no GraphQL).
 fn check_gh_api(rest: &[&str]) -> Result<(), Refusal> {
-    let command = "gh api";
-    // Options of `gh api` that take a separate value (skipped when looking
-    // for the endpoint).
-    const WITH_VALUE: &[&str] = &[
-        "-H",
-        "--header",
-        "--hostname",
-        "-q",
-        "--jq",
-        "-t",
-        "--template",
-        "--cache",
-        "-p",
-        "--preview",
-    ];
-    let mut endpoint = None;
-    let mut i = 0;
-    while i < rest.len() {
-        let a = rest[i];
-        if a == "-X" || a == "--method" {
-            match rest.get(i + 1) {
-                Some(m) if m.eq_ignore_ascii_case("GET") => i += 1,
-                _ => return Err(flag(command, a)),
+    let pos = parse(&GH_API, rest)?;
+    for (i, a) in rest.iter().enumerate() {
+        let value = rest.get(i + 1).copied().unwrap_or("");
+        match *a {
+            "-X" | "--method" if !value.eq_ignore_ascii_case("GET") => {
+                return Err(shape("gh api", "only GET requests are allowed"));
             }
-        } else if let Some(m) = a.strip_prefix("--method=").or_else(|| a.strip_prefix("-X")) {
-            if !m.eq_ignore_ascii_case("GET") {
-                return Err(flag(command, a));
+            "-H" | "--header" if !value.to_ascii_lowercase().starts_with("accept:") => {
+                return Err(shape("gh api", "only Accept headers are allowed"));
             }
-        } else if a.starts_with("-f")
-            || a.starts_with("-F")
-            || is_opt(a, "--field")
-            || is_opt(a, "--raw-field")
-            || is_opt(a, "--input")
-        {
-            return Err(flag(command, a));
-        } else if WITH_VALUE.contains(&a) {
-            i += 1;
-        } else if !a.starts_with('-') && endpoint.is_none() {
-            endpoint = Some(a);
+            _ => {}
         }
-        i += 1;
     }
-    match endpoint {
-        Some("graphql") => Err(shape(
-            command,
-            "GraphQL requests are POSTs and are not allowed",
-        )),
-        Some(_) => Ok(()),
-        None => Err(shape(command, "needs an endpoint")),
+    let endpoint = pos[0].trim_start_matches('/');
+    if endpoint.contains("://") || endpoint.contains('\\') || endpoint.contains("..") {
+        return Err(shape(
+            "gh api",
+            "only relative github.com paths are allowed",
+        ));
+    }
+    if GH_API_PREFIXES.iter().any(|p| endpoint.starts_with(p)) {
+        Ok(())
+    } else {
+        Err(shape("gh api", "that endpoint is not on the read list"))
     }
 }
 
@@ -333,17 +563,34 @@ mod tests {
             &["--version"][..],
             &["rev-parse", "--show-toplevel"],
             &["rev-parse", "--git-dir", "--git-common-dir"],
+            &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
             &["status", "--porcelain=v2", "--branch", "-z"],
-            &["for-each-ref", "--format=%(refname)", "refs/heads"],
-            &["log", "--max-count=50", "--format=%H"],
-            &["rev-list", "--left-right", "--count", "a...b"],
+            &["status", "--porcelain=v2", "--untracked-files=normal"],
+            &[
+                "for-each-ref",
+                "--format=%(refname)%00%(upstream)",
+                "refs/heads",
+            ],
+            &[
+                "for-each-ref",
+                "--merged=refs/heads/main",
+                "refs/heads",
+                "refs/remotes",
+            ],
+            &[
+                "log",
+                "--max-count=50",
+                "--format=%H%x00%P",
+                "--topo-order",
+                "--all",
+            ],
+            &["rev-list", "--left-right", "--count", "main...feature"],
             &["merge-base", "--is-ancestor", "a", "b"],
-            &["show-ref", "--verify", "refs/heads/main"],
+            &["show-ref", "--verify", "--quiet", "refs/heads/main"],
             &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"],
             &["config", "--get", "remote.origin.url"],
-            &["config", "--get-regexp", "^branch\\."],
-            &["config", "get", "user.name"],
-            &["config", "list"],
+            &["config", "--get-regexp", "^branch\\..*\\.merge$"],
+            &["config", "--get", "init.defaultBranch"],
             &["worktree", "list", "--porcelain"],
             &["remote"],
             &["remote", "-v"],
@@ -383,19 +630,72 @@ mod tests {
             &["config", "--get", "--add", "a.b", "c"],
             &["config", "set", "user.name", "x"],
             &["config", "--edit"],
+            &["-c", "core.pager=x", "log"],
+            &["-C", "..", "status"],
+            &["--exec-path=x", "status"],
+        ] {
+            assert!(git(args).is_err(), "should refuse {args:?}");
+        }
+    }
+
+    /// Review finding: `config --file get a.b c` wrote a file named `get`.
+    #[test]
+    fn config_cannot_be_pointed_at_a_file_or_written() {
+        for args in [
+            &["config", "--file", "get", "a.b", "c"][..],
+            &[
+                "config",
+                "--file",
+                ".git/config",
+                "--get",
+                "remote.origin.url",
+            ],
+            &["config", "-f", "x", "--get", "remote.origin.url"],
+            &["config", "--blob", "HEAD:x", "--get", "remote.origin.url"],
+            &["config", "--global", "--get", "remote.origin.url"],
+            &["config", "--get", "remote.origin.url", "extra"],
+            &["config", "--get", "a", "--get", "b"],
+            &["config", "get", "remote.origin.url"],
+            &["config", "list"],
+            &["config", "--list"],
+        ] {
+            assert!(git(args).is_err(), "should refuse {args:?}");
+        }
+    }
+
+    /// Review finding: `config --list` and some keys print secrets.
+    #[test]
+    fn config_only_reads_remote_and_branch_keys() {
+        for args in [
+            &["config", "--get", "user.email"][..],
+            &["config", "--get-regexp", "credential\\..*"],
+            &["config", "--get-regexp", "^http\\..*extraheader"],
+            &["config", "--get", "remote.origin.token"],
+            &["config", "--get-regexp", "."],
         ] {
             assert!(git(args).is_err(), "should refuse {args:?}");
         }
     }
 
     #[test]
-    fn refuses_flags_that_write_or_run_programs() {
-        assert!(git(&["log", "--output=x.txt"]).is_err());
-        assert!(git(&["log", "--output", "x.txt"]).is_err());
-        assert!(git(&["log", "-p", "--ext-diff"]).is_err());
-        assert!(git(&["rev-parse", "--git-dir=../other/.git"]).is_err());
-        assert!(git(&["worktree", "list", "--expire=now"]).is_err());
-        assert!(git(&["--version", "--build-options"]).is_err());
+    fn refuses_unlisted_git_flags() {
+        for args in [
+            &["log", "--output=x.txt"][..],
+            &["log", "--output", "x.txt"],
+            &["log", "--outp=x.txt"],
+            &["log", "-p", "--ext-diff"],
+            &["log", "--textconv"],
+            &["log", "--", "path"],
+            &["rev-parse", "--git-dir=../other/.git"],
+            &["rev-parse", "--git-path", "x"],
+            &["status", "--porcelain=v3"],
+            &["show-ref", "--exclude-existing"],
+            &["merge-base", "--fork-point", "a"],
+            &["worktree", "list", "--expire=now"],
+            &["--version", "--build-options"],
+        ] {
+            assert!(git(args).is_err(), "should refuse {args:?}");
+        }
     }
 
     #[test]
@@ -409,22 +709,31 @@ mod tests {
         for args in [
             &["--version"][..],
             &["auth", "status", "--json", "hosts"],
-            &["pr", "list", "--json", "number,title", "--state", "open"],
-            &["pr", "view", "12", "--json", "mergeable"],
-            &["pr", "checks", "12", "--json", "state"],
+            &[
+                "pr",
+                "list",
+                "--json",
+                "number,title",
+                "--state",
+                "open",
+                "-L",
+                "50",
+            ],
+            &["pr", "view", "12", "--json", "mergeable,mergeStateStatus"],
+            &["pr", "checks", "12", "--json", "state,name"],
             &["repo", "view", "--json", "defaultBranchRef"],
             &["api", "repos/o/r/commits/abc/check-runs"],
+            &["api", "/repos/o/r/pulls"],
             &["api", "-X", "GET", "repos/o/r/pulls"],
-            &["api", "--method=get", "repos/o/r/pulls"],
+            &["api", "--method", "get", "repos/o/r/pulls"],
+            &["api", "repos/o/r/pulls", "--paginate", "--jq", ".[].number"],
             &[
                 "api",
-                "-XGET",
-                "repos/o/r/pulls",
-                "--paginate",
-                "--jq",
-                ".[].number",
+                "-H",
+                "Accept: application/vnd.github+json",
+                "repos/o/r",
             ],
-            &["api", "-H", "Accept: application/json", "repos/o/r"],
+            &["api", "rate_limit"],
         ] {
             assert_eq!(gh(args), Ok(()), "{args:?}");
         }
@@ -433,30 +742,62 @@ mod tests {
     #[test]
     fn refuses_gh_writes_and_token_display() {
         for args in [
-            &["auth", "status", "--show-token"][..],
+            &["auth", "status"][..],
+            &["auth", "status", "--show-token"],
             &["auth", "status", "-t"],
+            &["auth", "status", "-at"],
+            &["auth", "status", "--json", "hosts", "-t"],
             &["auth", "token"],
             &["auth", "login"],
             &["pr", "merge", "12"],
             &["pr", "checkout", "12"],
             &["pr", "close", "12"],
             &["pr", "view", "12", "--web"],
+            &["pr", "view", "12", "-cw"],
             &["pr", "checks", "12", "--watch"],
+            &["pr", "checks", "12", "-w"],
             &["repo", "delete", "o/r"],
             &["repo", "view", "-w"],
-            &["api", "-X", "POST", "repos/o/r/pulls"],
+            &["repo", "view", "-cw"],
+            &["workflow", "run", "ci.yml"],
+        ] {
+            assert!(gh(args).is_err(), "should refuse {args:?}");
+        }
+    }
+
+    /// Review finding: pflag clusters like `-iXPOST` and `-if k=v` sent POSTs.
+    #[test]
+    fn gh_api_is_get_only_without_body() {
+        for args in [
+            &["api", "-X", "POST", "repos/o/r/pulls"][..],
             &["api", "--method", "DELETE", "repos/o/r/git/refs/heads/x"],
+            &["api", "--method=POST", "repos/o/r"],
             &["api", "-XPATCH", "repos/o/r"],
+            &["api", "-XGET", "repos/o/r"],
+            &["api", "-iXPOST", "repos/o/r/issues"],
+            &["api", "-if", "title=x", "repos/o/r/issues"],
             &["api", "repos/o/r/issues", "-f", "title=x"],
             &["api", "repos/o/r/issues", "-Ftitle=x"],
             &["api", "repos/o/r/issues", "--raw-field", "title=x"],
             &["api", "repos/o/r/issues", "--input", "body.json"],
-            &["api", "graphql"],
-            &["api", "-X", "GET", "graphql"],
-            &["api", "--jq", ".x", "graphql"],
+            &["api", "-H", "X-HTTP-Method-Override: POST", "repos/o/r"],
             &["api", "-X"],
             &["api"],
-            &["workflow", "run", "ci.yml"],
+        ] {
+            assert!(gh(args).is_err(), "should refuse {args:?}");
+        }
+    }
+
+    #[test]
+    fn gh_api_only_reads_relative_github_paths() {
+        for args in [
+            &["api", "graphql"][..],
+            &["api", "-X", "GET", "graphql"],
+            &["api", "https://example.invalid/x"],
+            &["api", "--hostname", "example.invalid", "repos/o/r"],
+            &["api", "repos/o/r/../../x"],
+            &["api", "notifications"],
+            &["api", "repos/o/r", "user"],
         ] {
             assert!(gh(args).is_err(), "should refuse {args:?}");
         }
