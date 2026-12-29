@@ -377,18 +377,27 @@ mod tests {
         let _one_at_a_time = PING.lock().unwrap_or_else(|e| e.into_inner());
         let before = ping_pids();
         let mut cmd = Command::new("cmd");
-        cmd.args(["/d", "/c", "start /b ping -n 60 127.0.0.1 >nul & echo done"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        // The first ping is a ~1 s pause so the job is attached before cmd
+        // starts the leftover child, even on a loaded PC.
+        cmd.args([
+            "/d",
+            "/c",
+            "ping -n 2 127.0.0.1 >nul & start /b ping -n 60 127.0.0.1 >nul & echo done",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
         let (child, tree) = spawn_in_tree(cmd).unwrap();
         assert!(tree.is_some(), "job object could not be created");
 
         let started = Instant::now();
         let out = wait_with_timeout(Tool::Git, child, tree, Duration::from_secs(20)).unwrap();
         assert_eq!(out.stdout.trim(), "done");
+        // ~1 s with the job; ~1 s + DRAIN_GRACE (2 s) if leftovers held the
+        // pipes until the drain gave up.
+        let limit = Duration::from_millis(2500);
         assert!(
-            started.elapsed() < DRAIN_GRACE,
+            started.elapsed() < limit,
             "took {:?}: leftovers held the pipes",
             started.elapsed()
         );
