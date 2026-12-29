@@ -14,8 +14,8 @@ const SCREENS: Record<Route, () => React.JSX.Element> = {
   setup: SetupScreen,
 };
 
-export default function App({ client = makeQueryClient() }: { client?: QueryClient }) {
-  const [queryClient] = useState(client);
+export default function App({ client }: { client?: QueryClient }) {
+  const [queryClient] = useState(() => client ?? makeQueryClient());
   const [route, setRoute] = useState<Route>("setup");
   const Screen = SCREENS[route];
   return (

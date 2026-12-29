@@ -108,7 +108,7 @@
 .theme-option:hover {
   color: var(--text);
 }
-.theme-option[aria-checked="true"] {
+.theme-option[aria-pressed="true"] {
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow);

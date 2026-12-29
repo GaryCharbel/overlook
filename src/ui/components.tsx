@@ -115,7 +115,7 @@ export function Button({
   busy?: boolean;
 }) {
   return (
-    <button type="button" className={`button button-${variant}`} aria-busy={busy} {...rest}>
+    <button type="button" className={`button button-${variant}`} {...rest}>
       {Icon && <Icon aria-hidden size="1.1em" className={busy ? "spin" : undefined} />}
       {children}
     </button>
@@ -126,8 +126,7 @@ export function Button({
 
 export function LoadingRows({ rows, label }: { rows: number; label: string }) {
   return (
-    <div className="loading-rows" role="status" aria-live="polite">
-      <span className="visually-hidden">{label}</span>
+    <div className="loading-rows" aria-label={label}>
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} className="skeleton-row" aria-hidden>
           <span className="skeleton skeleton-icon" />

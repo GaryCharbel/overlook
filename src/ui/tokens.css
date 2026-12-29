@@ -79,15 +79,15 @@
   --focus: #b86e00;
   --shadow: 0 1px 2px rgb(17 22 42 / 0.08), 0 10px 24px rgb(17 22 42 / 0.1);
 
-  --ok: #0b7a54;
+  --ok: #08704c;
   --running: #1d64c8;
-  --warning: #b4510a;
-  --failed: #c92a40;
+  --warning: #9a4308;
+  --failed: #b3243a;
   --unknown: #6440d8;
-  --ok-bg: rgb(11 122 84 / 0.12);
+  --ok-bg: rgb(8 112 76 / 0.1);
   --running-bg: rgb(29 100 200 / 0.12);
-  --warning-bg: rgb(180 81 10 / 0.12);
-  --failed-bg: rgb(201 42 64 / 0.12);
+  --warning-bg: rgb(154 67 8 / 0.1);
+  --failed-bg: rgb(179 36 58 / 0.1);
   --unknown-bg: rgb(100 64 216 / 0.12);
 }
 

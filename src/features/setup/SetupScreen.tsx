@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { GitBranch, KeyRound, RefreshCw, Terminal, type LucideIcon } from "lucide-react";
 import { CoreError } from "../../api/core";
 import { useToolsStatus, type Check } from "../../api/tools";
@@ -44,6 +45,17 @@ export function statusOf(check: Check): Status {
 
 export function SetupScreen() {
   const { data, error, isPending, isFetching, refetch } = useToolsStatus();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  // The button stays focusable while checking (aria-disabled, not disabled),
+  // and after a retry from the error state focus moves to the card, since
+  // the retry button it was on is gone.
+  const recheck = (fromError = false) => {
+    if (isFetching) return;
+    void refetch().then((r) => {
+      if (fromError && !r.error) headingRef.current?.focus();
+    });
+  };
 
   return (
     <>
@@ -54,8 +66,8 @@ export function SetupScreen() {
           <Button
             icon={RefreshCw}
             busy={isFetching}
-            disabled={isFetching}
-            onClick={() => void refetch()}
+            aria-disabled={isFetching}
+            onClick={() => recheck(Boolean(error))}
           >
             {isFetching ? "Checking…" : "Check again"}
           </Button>
@@ -63,9 +75,18 @@ export function SetupScreen() {
       />
       <Card className="tools-card">
         <div className="card-heading">
-          <h2>Tools</h2>
+          <h2 ref={headingRef} tabIndex={-1}>
+            Tools
+          </h2>
           {data && <span className="checked-at">Checked at {formatClock(data.checkedAt)}</span>}
         </div>
+        <p className="visually-hidden" role="status" aria-live="polite">
+          {isFetching
+            ? "Checking git, the GitHub CLI and your sign-in"
+            : data
+              ? `Tools checked at ${formatClock(data.checkedAt)}`
+              : ""}
+        </p>
         {isPending ? (
           <LoadingRows rows={3} label="Checking git, the GitHub CLI and your sign-in" />
         ) : error ? (
@@ -76,7 +97,7 @@ export function SetupScreen() {
                 ? error.action
                 : "Press Check again. If it keeps failing, restart Overlook."
             }
-            onRetry={() => void refetch()}
+            onRetry={() => recheck(true)}
             retryLabel="Check again"
           />
         ) : (

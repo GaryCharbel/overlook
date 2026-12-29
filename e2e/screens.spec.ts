@@ -28,14 +28,19 @@ type Reply = { ok: unknown } | { err: string } | "never";
 async function open(page: Page, reply: Reply, opts: { theme?: string; text?: string } = {}) {
   await page.addInitScript(
     ({ reply, theme }) => {
-      localStorage.setItem("overlook.theme", theme);
-      (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
-        invoke: () =>
-          reply === "never"
+      if (!localStorage.getItem("overlook.theme")) localStorage.setItem("overlook.theme", theme);
+      const w = window as unknown as Record<string, unknown>;
+      w.__calls = [];
+      w.__TAURI_INTERNALS__ = {
+        invoke: (cmd: string) => {
+          (w.__calls as string[]).push(cmd);
+          if (cmd !== "tools_status") return Promise.reject(`unexpected command ${cmd}`);
+          return reply === "never"
             ? new Promise(() => {})
             : "ok" in reply
               ? Promise.resolve(reply.ok)
-              : Promise.reject(reply.err),
+              : Promise.reject(reply.err);
+        },
         transformCallback: () => 0,
       };
     },
@@ -51,17 +56,35 @@ async function open(page: Page, reply: Reply, opts: { theme?: string; text?: str
   }
 }
 
+/**
+ * Fails if any visible element sticks out of the window or out of the
+ * content area. Measures boxes, so content clipped by overflow:hidden is
+ * caught too.
+ */
 async function expectNoOverflow(page: Page) {
-  const overflow = await page.evaluate(() => {
-    const els = [document.documentElement, ...document.querySelectorAll<HTMLElement>("*")];
-    return els
-      .filter(
-        (el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "hidden",
-      )
-      .map((el) => `${el.tagName}.${el.className}`)
-      .slice(0, 5);
+  const out = await page.evaluate(() => {
+    const vw = document.documentElement.clientWidth;
+    const content = document.querySelector(".content")!.getBoundingClientRect();
+    const bad: string[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>(".app *")) {
+      const r = el.getBoundingClientRect();
+      if (
+        r.width === 0 ||
+        r.height === 0 ||
+        el.closest(".visually-hidden, .nav-label, .brand-name")
+      ) {
+        continue;
+      }
+      const inContent = el.closest(".content") !== null;
+      const limitRight = inContent ? content.right : vw;
+      const limitLeft = inContent ? content.left : 0;
+      if (r.right > limitRight + 1 || r.left < limitLeft - 1) {
+        bad.push(`${el.tagName}.${el.className} [${Math.round(r.left)}..${Math.round(r.right)}]`);
+      }
+    }
+    return bad.slice(0, 5);
   });
-  expect(overflow, "elements with horizontal overflow").toEqual([]);
+  expect(out, "elements outside the window or content area").toEqual([]);
 }
 
 const shot = (name: string) => ({ path: `e2e/screens/${name}.png` });
@@ -70,6 +93,15 @@ test("setup: all working, dark", async ({ page }) => {
   await open(page, { ok: ALL_GOOD });
   await expect(page.getByText("Signed in as octo-sample")).toBeVisible();
   await expectNoOverflow(page);
+  // At 1100x700 and normal text the whole screen fits without scrolling.
+  const fits = await page.evaluate(() => {
+    const c = document.querySelector(".content")!;
+    return c.scrollHeight <= c.clientHeight;
+  });
+  expect(fits).toBe(true);
+  expect(await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)).toEqual([
+    "tools_status",
+  ]);
   await page.screenshot(shot("setup-dark"));
 });
 
@@ -133,4 +165,37 @@ test("keyboard: tab reaches every control with a visible focus ring", async ({ p
   for (const name of ["Setup", "Check again", "Dark", "Light"]) {
     expect(reached).toContain(name);
   }
+});
+
+test("theme: a saved light theme is applied before the app paints", async ({ page }) => {
+  // Hold the app bundle back: only the head script can have set the theme.
+  await page.route("**/assets/*.js", async (route) => {
+    await new Promise((r) => setTimeout(r, 800));
+    await route.continue();
+  });
+  await page.addInitScript(() => localStorage.setItem("overlook.theme", "light"));
+  await page.goto("/", { waitUntil: "commit" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme !== undefined);
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("light");
+  expect(await page.locator(".app").count()).toBe(0);
+});
+
+test("theme: choosing a theme sticks after a restart", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD });
+  await page.getByRole("button", { name: "Light" }).click();
+  await expect(page.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("light");
+});
+
+test("keyboard: F5 re-checks instead of reloading", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD });
+  await expect(page.getByText("Git 2.51.1")).toBeVisible();
+  await page.evaluate(() => ((window as unknown as { __marker: number }).__marker = 1));
+  await page.keyboard.press("F5");
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __calls: string[] }).__calls.length))
+    .toBe(2);
+  // Same page: a reload would have dropped the marker.
+  expect(await page.evaluate(() => (window as unknown as { __marker?: number }).__marker)).toBe(1);
 });

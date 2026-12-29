@@ -29,7 +29,12 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
     return await invoke<T>(command, args);
   } catch (e) {
     const message = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
-    if (/not allowed|forbidden|denied/i.test(message)) {
+    // Tauri's own refusal (ACL), not a git or file permission error.
+    if (
+      /not allowed by ACL|Permissions associated with this command|command \S+ not found/i.test(
+        message,
+      )
+    ) {
       throw new CoreError(
         `This window isn't allowed to run "${command}"`,
         "This is a bug in Overlook. Restart the app; if it keeps happening, report it.",

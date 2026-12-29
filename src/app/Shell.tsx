@@ -39,13 +39,18 @@ export function Shell({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.repeat) return;
       // F5 / Ctrl+R refresh the data instead of reloading the window.
       if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) {
         e.preventDefault();
         void queryClient.invalidateQueries();
         return;
       }
-      if (e.ctrlKey && !e.shiftKey && !e.altKey) {
+      // Leave Ctrl+digit to text fields (search boxes come later).
+      const t = e.target as HTMLElement | null;
+      const editing =
+        !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
+      if (!editing && e.ctrlKey && !e.shiftKey && !e.altKey) {
         const item = NAV[Number(e.key) - 1];
         if (item) {
           e.preventDefault();
@@ -62,35 +67,37 @@ export function Shell({
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <nav className="sidebar" aria-label="Main">
+      <aside className="sidebar">
         <div className="brand">
           <Logo />
           <span className="brand-name">Overlook</span>
         </div>
-        <ul className="nav-list">
-          {NAV.map((item) => (
-            <li key={item.route}>
-              <Tooltip content={`${item.label} (${item.shortcut})`}>
-                <button
-                  type="button"
-                  className="nav-item"
-                  aria-current={route === item.route ? "page" : undefined}
-                  onClick={() => onNavigate(item.route)}
-                >
-                  <item.icon aria-hidden size="1.25rem" />
-                  <span className="nav-label">{item.label}</span>
-                </button>
-              </Tooltip>
-            </li>
-          ))}
-        </ul>
-        <div className="theme-switch" role="radiogroup" aria-label="Theme">
+        <nav aria-label="Main">
+          <ul className="nav-list">
+            {NAV.map((item) => (
+              <li key={item.route}>
+                <Tooltip content={item.shortcut}>
+                  <button
+                    type="button"
+                    className="nav-item"
+                    aria-current={route === item.route ? "page" : undefined}
+                    aria-keyshortcuts={item.shortcut.replace("Ctrl", "Control")}
+                    onClick={() => onNavigate(item.route)}
+                  >
+                    <item.icon aria-hidden size="1.25rem" />
+                    <span className="nav-label">{item.label}</span>
+                  </button>
+                </Tooltip>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <div className="theme-switch" role="group" aria-label="Theme">
           {THEMES.map((t) => (
             <Tooltip key={t.value} content={t.label}>
               <button
                 type="button"
-                role="radio"
-                aria-checked={choice === t.value}
+                aria-pressed={choice === t.value}
                 aria-label={t.label}
                 className="theme-option"
                 onClick={() => choose(t.value)}
@@ -100,7 +107,7 @@ export function Shell({
             </Tooltip>
           ))}
         </div>
-      </nav>
+      </aside>
       <main id="main" className="content" tabIndex={-1}>
         <div className="content-inner">{children}</div>
       </main>

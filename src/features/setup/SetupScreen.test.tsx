@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
 import type { ToolsReport } from "../../api/tools";
@@ -21,6 +21,8 @@ beforeEach(() => {
     removeEventListener: vi.fn(),
   });
   invoke.mockReset();
+  localStorage.clear();
+  delete document.documentElement.dataset.theme;
 });
 afterEach(cleanup);
 
@@ -77,8 +79,10 @@ describe("Setup screen", () => {
     renderApp();
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByText("The tools check stopped unexpectedly")).toBeTruthy();
-    screen.getAllByRole("button", { name: "Check again" })[1]!.click();
+    within(screen.getByRole("alert")).getByRole("button", { name: "Check again" }).click();
     await waitFor(() => expect(screen.getByText("Git 2.51.1")).toBeTruthy());
+    // The retry button is gone, so focus moves to the card heading.
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Tools"));
   });
 
   it("explains what to do when opened outside the app", async () => {
@@ -87,5 +91,33 @@ describe("Setup screen", () => {
     renderApp();
     expect(await screen.findByText("Overlook's core isn't running in this window")).toBeTruthy();
     expect(screen.getByText("npm run tauri dev").tagName).toBe("CODE");
+  });
+});
+
+describe("Shell", () => {
+  it("applies and remembers the chosen theme", async () => {
+    invoke.mockResolvedValue(allGood);
+    renderApp();
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    fireEvent.click(screen.getByRole("button", { name: "Light" }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(localStorage.getItem("overlook.theme")).toBe("light");
+    expect(screen.getByRole("button", { name: "Light" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("does not swallow Ctrl+digit typed in a text field", () => {
+    invoke.mockResolvedValue(allGood);
+    renderApp();
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    const e = new KeyboardEvent("keydown", {
+      key: "1",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    input.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(false);
+    input.remove();
   });
 });
