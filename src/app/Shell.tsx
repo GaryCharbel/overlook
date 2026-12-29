@@ -44,7 +44,9 @@ export function Shell({
       // F5 / Ctrl+R refresh the data instead of reloading the window.
       if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) {
         e.preventDefault();
-        void queryClient.invalidateQueries();
+        // Reads already under way finish instead of starting again, so
+        // holding or repeating F5 can't stack up git and gh processes.
+        void queryClient.invalidateQueries(undefined, { cancelRefetch: false });
         return;
       }
       // Leave Ctrl+digit to text fields (search boxes come later).

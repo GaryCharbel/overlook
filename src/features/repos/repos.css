@@ -99,3 +99,12 @@
 .repo-status-failed .status-chip {
   justify-self: start;
 }
+.repo-github {
+  margin-top: var(--space-2);
+}
+.repo-github-icon {
+  color: var(--text-muted);
+}
+.tag-quiet {
+  color: var(--text-muted);
+}

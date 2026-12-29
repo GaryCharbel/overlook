@@ -4,8 +4,6 @@
 //! busy PC isn't flooded with git processes.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::core::policy::Tool;
 use crate::core::status::{Status, parse_status};
@@ -121,45 +119,7 @@ pub fn read_status(runner: &dyn Runner, repo: &Path) -> Reading {
 
 /// Reads several repositories, `WORKERS` at a time, keeping their order.
 pub fn read_statuses(runner: &dyn Runner, repos: &[PathBuf]) -> Vec<Reading> {
-    let next = AtomicUsize::new(0);
-    let results: Mutex<Vec<Option<Reading>>> = Mutex::new(vec![None; repos.len()]);
-    std::thread::scope(|scope| {
-        let work = || {
-            loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(repo) = repos.get(i) else { break };
-                let reading = read_status(runner, repo);
-                results.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(reading);
-            }
-        };
-        let workers = WORKERS.min(repos.len()).max(1);
-        let mut started = 0;
-        for _ in 0..workers {
-            if std::thread::Builder::new()
-                .spawn_scoped(scope, work)
-                .is_ok()
-            {
-                started += 1;
-            }
-        }
-        // If no thread could start, do the work here.
-        if started == 0 {
-            work();
-        }
-    });
-    results
-        .into_inner()
-        .unwrap_or_else(|e| e.into_inner())
-        .into_iter()
-        .map(|r| {
-            r.unwrap_or_else(|| {
-                failed(
-                    "Reading this repository stopped unexpectedly",
-                    "Press Scan again. If it keeps happening, restart Overlook.",
-                )
-            })
-        })
-        .collect()
+    crate::sources::pool::map(repos, WORKERS, |r| read_status(runner, r))
 }
 
 /// A requested repository path after the folder-boundary check.

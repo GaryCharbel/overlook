@@ -100,6 +100,25 @@ const SAMPLE_STATUS_BY_NAME: Record<string, object> = {
   },
 };
 
+const pr = (open: number, failing = 0, running = 0, drafts = 0) => ({
+  state: "ok",
+  repo: { owner: "octo-org", name: "sample" },
+  prs: { open, more: false, drafts, failing, running, unknown: 0 },
+});
+const SAMPLE_GITHUB_BY_NAME: Record<string, object> = {
+  "api-gateway": pr(0),
+  "design-system": pr(3, 1, 1, 1),
+  "design-system-feature-a-very-long-worktree-folder-name": pr(3, 1, 1, 1),
+  "mobile-app": { state: "notGithub" },
+  notes: {
+    state: "failed",
+    title: "Couldn't reach GitHub",
+    action: "Check your connection; Overlook tries again in a few minutes, or press Scan again.",
+    offline: true,
+  },
+  website: pr(1),
+};
+
 async function open(
   page: Page,
   reply: Reply,
@@ -112,7 +131,7 @@ async function open(
   } = {},
 ) {
   await page.addInitScript(
-    ({ reply, theme, folders, repos, statusByName }) => {
+    ({ reply, theme, folders, repos, statusByName, githubByName }) => {
       if (!localStorage.getItem("overlook.theme")) localStorage.setItem("overlook.theme", theme);
       const w = window as unknown as Record<string, unknown>;
       w.__calls = [];
@@ -121,6 +140,13 @@ async function open(
           (w.__calls as string[]).push(cmd);
           if (cmd === "folders_list") return Promise.resolve(folders);
           if (cmd === "repos_discover") return Promise.resolve(repos);
+          if (cmd === "repos_github") {
+            const list = (repos as { repos: { path: string; name: string }[] }).repos;
+            return Promise.resolve({
+              repos: list.map((r) => ({ path: r.path, github: githubByName[r.name] })),
+              fetchedAt: 1767000000,
+            });
+          }
           if (cmd === "repos_status") {
             const list = (repos as { repos: { path: string; name: string }[] }).repos;
             return Promise.resolve({
@@ -144,6 +170,7 @@ async function open(
       folders: opts.folders ?? SAMPLE_FOLDERS,
       repos: opts.repos ?? SAMPLE_REPOS,
       statusByName: SAMPLE_STATUS_BY_NAME,
+      githubByName: SAMPLE_GITHUB_BY_NAME,
     },
   );
   if (opts.text) {
@@ -206,6 +233,7 @@ test("setup: all working, dark", async ({ page }) => {
   expect([...new Set(calls)].sort()).toEqual([
     "folders_list",
     "repos_discover",
+    "repos_github",
     "repos_status",
     "tools_status",
   ]);
@@ -223,6 +251,8 @@ test("repos: list with status", async ({ page }) => {
   await open(page, { ok: ALL_GOOD }, { screen: "repos" });
   await expect(page.getByRole("heading", { name: "website" })).toBeVisible();
   await expect(page.getByText("Upstream deleted")).toBeVisible();
+  await expect(page.getByText("3 open PRs").first()).toBeVisible();
+  await expect(page.getByText("Not on GitHub")).toBeVisible();
   await expect(page.getByText("No upstream", { exact: true })).toBeVisible();
   await expect(page.locator(".tag", { hasText: "Worktree" })).toBeVisible();
   await expectNoOverflow(page);

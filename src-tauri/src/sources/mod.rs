@@ -1,6 +1,8 @@
 pub mod discovery;
+pub mod github;
 #[cfg(windows)]
 mod job;
+pub mod pool;
 pub mod runner;
 pub mod settings;
 pub mod status;

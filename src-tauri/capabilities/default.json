@@ -12,6 +12,7 @@
     "allow-folders-add",
     "allow-folders-remove",
     "allow-repos-discover",
-    "allow-repos-status"
+    "allow-repos-status",
+    "allow-repos-github"
   ]
 }
