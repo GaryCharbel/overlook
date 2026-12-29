@@ -11,7 +11,7 @@ import { useMemo, useState } from "react";
 import { CoreError } from "../../api/core";
 import { useGithubLastGood, useRepoGithub } from "../../api/github";
 import { useRepos } from "../../api/repos";
-import { useToolsStatus } from "../../api/tools";
+import { useGithubLogin } from "../../api/tools";
 import {
   Button,
   Card,
@@ -54,7 +54,7 @@ export function PullsScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
   const paths = useMemo(() => repos.data?.repos.map((r) => r.path) ?? [], [repos.data]);
   const github = useRepoGithub(paths);
   const lastGood = useGithubLastGood();
-  const login = useToolsStatus().data?.login ?? null;
+  const login = useGithubLogin() ?? null;
   const [query, setQuery] = useState("");
   const [mineOnly, setMineOnly] = useState(false);
 
@@ -69,6 +69,11 @@ export function PullsScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
   );
   const groups = group(shown);
   const filtering = query.trim() !== "" || mineActive;
+  const clearFilters = () => {
+    setQuery("");
+    setMineOnly(false);
+  };
+  const failedCount = collected.failed.reduce((n, f) => n + f.repos.length, 0);
 
   const onGithub = github.data?.repos.filter((r) => r.github.state !== "notGithub") ?? [];
   const githubReadOk = onGithub.some((r) => r.github.state === "ok");
@@ -194,21 +199,35 @@ export function PullsScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
           </Tooltip>
         </div>
 
-        {collected.failed.length > 0 && (
+        {failedCount > 0 && (
           <div className="notice notice-warning" role="alert">
             <p className="tool-problem">
-              {collected.failed.length === 1
+              {failedCount === 1
                 ? "1 repository's pull requests couldn't be read, so they aren't listed"
-                : `${collected.failed.length} repositories' pull requests couldn't be read, so they aren't listed`}
+                : `${failedCount} repositories' pull requests couldn't be read, so they aren't listed`}
             </p>
             <ul className="problem-list">
               {collected.failed.map((f) => (
-                <li key={f.repo}>
-                  <strong>{f.repo}</strong>: {f.title}. <RichText text={f.action} />
+                <li key={f.repos.map((r) => r.path).join("|")}>
+                  <strong>{f.repos.map((r) => r.name).join(", ")}</strong>: {f.title}.{" "}
+                  <RichText text={f.action} />
                 </li>
               ))}
             </ul>
           </div>
+        )}
+
+        {filtering && shown.length > 0 && (
+          <p className="pr-filtered">
+            <strong>
+              {shown.length} of {total} shown
+            </strong>
+            {mineActive ? " · only yours" : ""}
+            {query.trim() ? ` · matching “${query.trim()}”` : ""}
+            <button type="button" className="link-button" onClick={clearFilters}>
+              Show all
+            </button>
+          </p>
         )}
 
         {collected.truncated.length > 0 && (
@@ -232,13 +251,7 @@ export function PullsScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
               icon={Search}
               title="No pull requests match"
               action={
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setQuery("");
-                    setMineOnly(false);
-                  }}
-                >
+                <Button variant="secondary" onClick={clearFilters}>
                   Clear filters
                 </Button>
               }
@@ -247,10 +260,12 @@ export function PullsScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
         ) : (
           GROUP_ORDER.filter((key) => groups[key].length > 0).map((key) => (
             <section key={key} className="pr-group" aria-labelledby={`pr-group-${key}`}>
-              <h2 id={`pr-group-${key}`} className="pr-group-title">
-                <span className="figure">{groups[key].length}</span> {GROUP[key].title}
+              <div className="pr-group-head">
+                <h2 id={`pr-group-${key}`} className="pr-group-title">
+                  <span className="figure">{groups[key].length}</span> {GROUP[key].title}
+                </h2>
                 <InfoTip label={GROUP[key].title}>{GROUP[key].tip}</InfoTip>
-              </h2>
+              </div>
               <ul className="pr-list">
                 {groups[key].map((row) => (
                   <PullRow key={`${row.repoPath}#${row.pr.number}`} row={row} />

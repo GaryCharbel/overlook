@@ -124,7 +124,19 @@ const DESIGN_PULLS = [
     author: "teammate-one",
     state: "blocked",
     blockers: [{ kind: "checksFailing" }, { kind: "behindBase" }],
-    checks: { passed: 3, failed: 2, running: 0, unknown: 0, failedNames: ["lint", "visual-tests"] },
+    checks: {
+      passed: 3,
+      failed: 7,
+      running: 0,
+      unknown: 0,
+      failedNames: [
+        "lint",
+        "visual-tests",
+        "build (windows-latest, stable, release)",
+        "build (windows-latest, beta, debug)",
+        "integration (sample-project-with-a-long-name)",
+      ],
+    },
   }),
   samplePull(38, "Rework the button focus ring for high contrast themes", {
     head: "fix/focus-ring-high-contrast-themes",
@@ -371,7 +383,7 @@ test("repos: 200% text still fits", async ({ page }) => {
 
 test("pulls: grouped with what blocks each, dark", async ({ page }) => {
   await open(page, { ok: ALL_GOOD }, { screen: "pulls" });
-  await expect(page.getByText("Failing: lint, visual-tests")).toBeVisible();
+  await expect(page.getByText(/7 failing: lint, visual-tests/)).toBeVisible();
   await expect(page.getByText("Conflicts with main")).toBeVisible();
   await expect(page.getByText("GitHub is still checking")).toBeVisible();
   // The worktree's copy of the same GitHub repository isn't listed twice.
@@ -387,7 +399,7 @@ test("pulls: grouped with what blocks each, dark", async ({ page }) => {
 
 test("pulls: light", async ({ page }) => {
   await open(page, { ok: ALL_GOOD }, { screen: "pulls", theme: "light" });
-  await expect(page.getByText("Failing: lint, visual-tests")).toBeVisible();
+  await expect(page.getByText(/7 failing: lint, visual-tests/)).toBeVisible();
   await expectNoOverflow(page);
   await page.screenshot(shot("pulls-light"));
 });
@@ -405,7 +417,7 @@ test("pulls: Mine and search", async ({ page }) => {
 
 test("pulls: 200% text still fits", async ({ page }) => {
   await open(page, { ok: ALL_GOOD }, { screen: "pulls", text: "200%" });
-  await expect(page.getByText("Failing: lint, visual-tests")).toBeVisible();
+  await expect(page.getByText(/7 failing: lint, visual-tests/)).toBeVisible();
   await expectNoOverflow(page);
   await page.screenshot(shot("pulls-text-200"));
 });

@@ -273,3 +273,19 @@
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
+
+/* A text action inside a sentence ("Show all"). */
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-strong);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+:root[data-theme="light"] .link-button {
+  color: var(--focus);
+}

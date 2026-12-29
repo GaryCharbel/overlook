@@ -9,11 +9,6 @@ export interface Reason {
   status: Status;
 }
 
-function list(names: string[], total: number) {
-  const shown = names.join(", ");
-  return total > names.length ? `${shown} and ${total - names.length} more` : shown;
-}
-
 /** What one blocker means, for this pull request. */
 export function blockerReason(b: Blocker, pr: PullRequest): Reason {
   const base = pr.base || "its base branch";
@@ -32,11 +27,16 @@ export function blockerReason(b: Blocker, pr: PullRequest): Reason {
       };
     case "checksFailing": {
       const n = pr.checks.failed;
+      const names = pr.checks.failedNames;
+      // Names are capped and repeats dropped, so the count says how many
+      // failed whenever it's more than the names shown.
       return {
         text:
-          pr.checks.failedNames.length > 0
-            ? `Failing: ${list(pr.checks.failedNames, n)}`
-            : `${n} ${n === 1 ? "check" : "checks"} failing`,
+          names.length === 0
+            ? `${n} ${n === 1 ? "check" : "checks"} failing`
+            : n > names.length
+              ? `${n} failing: ${names.join(", ")}…`
+              : `Failing: ${names.join(", ")}`,
         tip: "At least one check failed. Open the pull request to see the details, fix it and push again.",
         status: "failed",
       };
@@ -50,7 +50,7 @@ export function blockerReason(b: Blocker, pr: PullRequest): Reason {
     case "reviewRequired":
       return {
         text: "Needs an approving review",
-        tip: "The repository requires an approving review before merging.",
+        tip: "The repository requires an approving review before merging. Ask a reviewer to approve it.",
         status: "warning",
       };
     case "behindBase":

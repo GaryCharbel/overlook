@@ -43,9 +43,7 @@ describe("plain words", () => {
     }
     expect(blockerReason({ kind: "conflicts" }, failing).text).toBe("Conflicts with main");
     expect(blockerReason({ kind: "behindBase" }, failing).text).toBe("Behind main");
-    expect(blockerReason({ kind: "checksFailing" }, failing).text).toBe(
-      "Failing: lint, e2e and 5 more",
-    );
+    expect(blockerReason({ kind: "checksFailing" }, failing).text).toBe("7 failing: lint, e2e…");
     expect(blockerReason({ kind: "blockedByRules" }, failing).tip).toMatch(/required check/);
   });
 
@@ -141,10 +139,9 @@ describe("collecting rows", () => {
       ["a", 1, undefined],
       ["b", 2, 1767000000],
     ]);
-    expect(c.failed.map((f) => f.repo)).toEqual(["c"]);
+    expect(c.failed.map((f) => f.repos.map((r) => r.name))).toEqual([["c"]]);
     expect(c.truncated).toEqual(["a"]);
     expect(c.onGithub).toBe(3);
-    expect(c.waiting).toBe(1);
   });
 
   it("lists a GitHub repository checked out twice once, under its main checkout", () => {
@@ -160,6 +157,40 @@ describe("collecting rows", () => {
       new Map(),
     );
     expect(c.rows.map((r) => r.repo)).toEqual(["app"]);
+  });
+
+  it("prefers a fresh reading over an old one, groups same failures, ignores old data for other failures", () => {
+    const main = repo("app");
+    const wt: RepoEntry = { ...repo("app-wt"), kind: "worktree" };
+    const fresh = ok([pr({ number: 9 })]);
+    // Main checkout offline with old rows; the worktree read fresh.
+    let c = collect(
+      [main, wt],
+      new Map<string, GithubInfo>([
+        [main.path, offline],
+        [wt.path, fresh],
+      ]),
+      new Map([[main.path, { info: fresh, at: 1 }]]),
+    );
+    expect(c.rows.map((r) => [r.repo, r.staleFrom])).toEqual([["app-wt", undefined]]);
+    // Signed out everywhere: one line naming every repository.
+    const signedOut: GithubInfo = {
+      state: "failed",
+      title: "The GitHub CLI isn't signed in",
+      action: "Run `gh auth login`.",
+      offline: false,
+    };
+    c = collect(
+      [repo("x"), repo("y")],
+      new Map<string, GithubInfo>([
+        [repo("x").path, signedOut],
+        [repo("y").path, signedOut],
+      ]),
+      // A non-offline failure doesn't fall back to old rows.
+      new Map([[repo("x").path, { info: fresh, at: 1 }]]),
+    );
+    expect(c.rows).toEqual([]);
+    expect(c.failed.map((f) => f.repos.map((r) => r.name))).toEqual([["x", "y"]]);
   });
 
   it("groups by state, unclear apart from ready, newest first", () => {

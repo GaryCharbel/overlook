@@ -58,11 +58,17 @@
 .pr-group {
   margin-bottom: var(--space-5);
 }
+.pr-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
 .pr-group-title {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
-  margin: 0 0 var(--space-3);
+  margin: 0;
   font-size: var(--text-lg);
   font-weight: 800;
 }
@@ -124,4 +130,24 @@
 }
 .pr-bot {
   margin-left: var(--space-1);
+}
+/* Reasons can name long checks: wrap inside the chip, never past the card. */
+.pr-chips .status-chip {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.pr-chips .chip-trigger {
+  max-width: 100%;
+}
+.pr-filtered {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  margin: 0 0 var(--space-4);
+  color: var(--text-muted);
+}
+.pr-filtered strong {
+  color: var(--text);
 }

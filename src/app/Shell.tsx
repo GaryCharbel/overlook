@@ -55,7 +55,11 @@ export function Shell({
         e.preventDefault();
         // Reads already under way finish instead of starting again, so
         // holding or repeating F5 can't stack up git and gh processes.
-        void queryClient.invalidateQueries(undefined, { cancelRefetch: false });
+        // Queries marked keepOnRefresh (the GitHub login) are left alone.
+        void queryClient.invalidateQueries(
+          { predicate: (q) => !q.meta?.keepOnRefresh },
+          { cancelRefetch: false },
+        );
         return;
       }
       // Leave Ctrl+digit to text fields (search boxes come later).

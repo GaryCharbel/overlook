@@ -797,6 +797,9 @@ describe("Pull requests screen", () => {
     expect(mine.getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByText("Fix login")).toBeNull();
     expect(screen.getByText("Add search")).toBeTruthy();
+    // A filter that hides pull requests always says so.
+    expect(screen.getByText("2 of 4 shown")).toBeTruthy();
+    expect(screen.getByText(/only yours/)).toBeTruthy();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "nothing-like-this" } });
     expect(screen.getByText("No pull requests match")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));

@@ -11,65 +11,79 @@ export interface PrRow {
   staleFrom?: number;
 }
 
+export interface Failure {
+  /** Repositories (names) that failed this same way. */
+  repos: { name: string; path: string }[];
+  title: string;
+  action: string;
+}
+
 export interface Collected {
   rows: PrRow[];
   /** Repositories whose pull requests couldn't be read (and no older
-   * reading to fall back on), with what to do. */
-  failed: { repo: string; title: string; action: string; offline: boolean }[];
+   * reading to fall back on), grouped by what happened. */
+  failed: Failure[];
   /** Repositories with more open pull requests than were listed. */
   truncated: string[];
   /** Repositories on GitHub (read or not). */
   onGithub: number;
-  /** Repositories still waiting for their first reading. */
-  waiting: number;
 }
+
+type Source = {
+  info: Extract<GithubInfo, { state: "ok" }>;
+  repo: RepoEntry;
+  staleFrom?: number;
+};
 
 /** Gathers every repository's pull requests. An offline repository with an
  * earlier reading keeps those rows, marked as old; any other failure is
- * listed, never dropped silently. A GitHub repository checked out more than
- * once (a worktree, a second clone) is listed once, under its main checkout
- * when there is one. */
+ * listed, never dropped silently, with repositories that failed the same way
+ * together. A GitHub repository checked out more than once (a worktree, a
+ * second clone) is listed once: a fresh reading wins over an old one, then
+ * the main checkout. */
 export function collect(
   repos: RepoEntry[],
   byPath: Map<string, GithubInfo>,
   lastGood: Map<string, LastGood>,
 ): Collected {
-  const out: Collected = { rows: [], failed: [], truncated: [], onGithub: 0, waiting: 0 };
-  const seen = new Set<string>();
-  // Main checkouts first, so a GitHub repository is named after it.
-  const ordered = [
-    ...repos.filter((r) => r.kind === "main"),
-    ...repos.filter((r) => r.kind !== "main"),
-  ];
-  for (const r of ordered) {
+  const out: Collected = { rows: [], failed: [], truncated: [], onGithub: 0 };
+  const best = new Map<string, Source>();
+  const better = (a: Source, b: Source) => {
+    if ((a.staleFrom === undefined) !== (b.staleFrom === undefined))
+      return a.staleFrom === undefined;
+    return a.repo.kind === "main" && b.repo.kind !== "main";
+  };
+  for (const r of repos) {
     const info = byPath.get(r.path);
-    if (!info) {
-      out.waiting += 1;
-      continue;
-    }
-    if (info.state === "notGithub") continue;
+    if (!info || info.state === "notGithub") continue;
     out.onGithub += 1;
-    let source: { info: Extract<GithubInfo, { state: "ok" }>; staleFrom?: number } | undefined;
+    let source: Source | undefined;
     if (info.state === "ok") {
-      source = { info };
+      source = { info, repo: r };
     } else {
       const old = info.offline ? lastGood.get(r.path) : undefined;
-      if (old) source = { info: old.info, staleFrom: old.at };
-      else
-        out.failed.push({
-          repo: r.name,
-          title: info.title,
-          action: info.action,
-          offline: info.offline,
-        });
+      if (old) {
+        source = { info: old.info, repo: r, staleFrom: old.at };
+      } else {
+        const same = out.failed.find((f) => f.title === info.title && f.action === info.action);
+        if (same) same.repos.push({ name: r.name, path: r.path });
+        else
+          out.failed.push({
+            repos: [{ name: r.name, path: r.path }],
+            title: info.title,
+            action: info.action,
+          });
+      }
     }
     if (!source) continue;
     const slug = `${source.info.repo.owner}/${source.info.repo.name}`.toLowerCase();
-    if (seen.has(slug)) continue;
-    seen.add(slug);
-    if (source.info.prs.more) out.truncated.push(r.name);
-    for (const pr of source.info.pulls ?? []) {
-      out.rows.push({ pr, repo: r.name, repoPath: r.path, staleFrom: source.staleFrom });
+    const current = best.get(slug);
+    if (!current || better(source, current)) best.set(slug, source);
+  }
+  for (const s of best.values()) {
+    if (s.info.prs.more) out.truncated.push(s.repo.name);
+    for (const pr of s.info.pulls ?? []) {
+      out.rows.push({ pr, repo: s.repo.name, repoPath: s.repo.path, staleFrom: s.staleFrom });
     }
   }
   return out;

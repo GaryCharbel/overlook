@@ -53,7 +53,7 @@ pub fn github_repo(runner: &dyn Runner, repo: &Path) -> Result<Option<GithubRepo
     let cant = |detail: String| {
         failed(
             format!("Couldn't read this repository's origin ({detail})"),
-            "Run `git remote -v` in this folder to see what's wrong, then press Scan again.",
+            "Run `git remote -v` in this folder to see what's wrong, then press F5 to refresh.",
             false,
         )
     };
@@ -102,14 +102,14 @@ pub fn read_github(runner: &dyn Runner, repo: &Path) -> GithubReading {
         Err(RunError::TimedOut { .. }) => {
             return failed(
                 "GitHub didn't answer in time",
-                "Check your connection; Overlook tries again in a few minutes, or press Scan again.",
+                "Check your connection; Overlook tries again in a few minutes, or press F5 to refresh.",
                 true,
             );
         }
         Err(e) => {
             return failed(
                 format!("The GitHub CLI couldn't be started ({e})"),
-                "Press Scan again. If it keeps happening, restart Overlook.",
+                "Press F5 to refresh. If it keeps happening, restart Overlook.",
                 false,
             );
         }
@@ -123,12 +123,12 @@ pub fn read_github(runner: &dyn Runner, repo: &Path) -> GithubReading {
             ),
             GhProblem::NotSignedIn => failed(
                 "The GitHub CLI isn't signed in",
-                "Run `gh auth login` in a terminal, then press Scan again.",
+                "Run `gh auth login` in a terminal, then press F5 to refresh.",
                 false,
             ),
             GhProblem::Offline => failed(
                 "Couldn't reach GitHub",
-                "Check your connection; Overlook tries again in a few minutes, or press Scan again.",
+                "Check your connection; Overlook tries again in a few minutes, or press F5 to refresh.",
                 true,
             ),
             GhProblem::RateLimited => failed(
@@ -139,7 +139,7 @@ pub fn read_github(runner: &dyn Runner, repo: &Path) -> GithubReading {
             GhProblem::Other(line) => failed(
                 format!("The GitHub CLI reported a problem: {line}"),
                 format!(
-                    "Run `gh pr list --repo {slug}` in a terminal to see more, then press Scan again."
+                    "Run `gh pr list --repo {slug}` in a terminal to see more, then press F5 to refresh."
                 ),
                 false,
             ),
@@ -153,7 +153,7 @@ pub fn read_github(runner: &dyn Runner, repo: &Path) -> GithubReading {
         },
         Err(detail) => failed(
             detail,
-            "Update the GitHub CLI (`winget upgrade GitHub.cli`), then press Scan again.",
+            "Update the GitHub CLI (`winget upgrade GitHub.cli`), then press F5 to refresh.",
             false,
         ),
     }
