@@ -9,10 +9,12 @@ use serde::Serialize;
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::core::branches::BranchList;
 use crate::core::discovery::RepoKind;
 use crate::core::github::{GithubRepo, PrSummary};
 use crate::core::pulls::{PullRequest, is_pull_url};
 use crate::core::status::{Head, Upstream};
+use crate::sources::branches::{BranchesReading, MergedPrs, read_repo_branches};
 use crate::sources::discovery::scan_folders;
 use crate::sources::github::{GithubReading, read_github_all};
 use crate::sources::runner::Runner;
@@ -475,4 +477,76 @@ pub async fn pull_open(url: String, app: tauri::AppHandle) -> Result<(), Command
             title: format!("Windows couldn't open the browser ({e})"),
             action: "Check that a default browser is set in Windows Settings > Apps > Default apps, then try again.".into(),
         })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum MergedPrsInfo {
+    Read,
+    NotGithub,
+    Failed { title: String, offline: bool },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum BranchesInfo {
+    Ok {
+        list: BranchList,
+        /// Unix seconds of the repository's last fetch, if ever.
+        fetched_at: Option<u64>,
+        merged_prs: MergedPrsInfo,
+        /// Unix seconds of this reading.
+        read_at: u64,
+    },
+    Failed {
+        title: String,
+        action: String,
+    },
+}
+
+/// One branch read at a time: each reads one repository through git and gh.
+static BRANCHES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The branches of one repository. Same folder boundary as repos_status: a
+/// path outside the chosen folders is refused without running git or gh.
+#[tauri::command]
+pub async fn repo_branches(
+    path: String,
+    store: State<'_, SharedSettings>,
+    runner: State<'_, SharedRunner>,
+) -> Result<BranchesInfo, CommandError> {
+    let store = Arc::clone(&store);
+    let runner = Arc::clone(&runner);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one_at_a_time = BRANCHES.lock().unwrap_or_else(|e| e.into_inner());
+        let folders = store.load()?.folders;
+        let checked = check_paths(&folders, std::slice::from_ref(&path));
+        let Some(Checked::Allowed { real, .. }) = checked.into_iter().next() else {
+            return Ok(BranchesInfo::Failed {
+                title: "This folder isn't there any more, or isn't in your folders".into(),
+                action: "Press F5 to refresh the list.".into(),
+            });
+        };
+        Ok(match read_repo_branches(runner.as_ref(), &real) {
+            BranchesReading::Ok {
+                list,
+                fetched_at,
+                merged_prs,
+            } => BranchesInfo::Ok {
+                list,
+                fetched_at,
+                merged_prs: match merged_prs {
+                    MergedPrs::Read => MergedPrsInfo::Read,
+                    MergedPrs::NotGithub => MergedPrsInfo::NotGithub,
+                    MergedPrs::Failed { title, offline } => {
+                        MergedPrsInfo::Failed { title, offline }
+                    }
+                },
+                read_at: now_unix(),
+            },
+            BranchesReading::Failed { title, action } => BranchesInfo::Failed { title, action },
+        })
+    })
+    .await
+    .map_err(|e| stopped("Reading the branches", e))?
 }

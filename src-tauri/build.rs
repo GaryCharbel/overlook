@@ -11,6 +11,7 @@ fn main() {
             "repos_status",
             "repos_github",
             "pull_open",
+            "repo_branches",
         ]),
     ))
     .expect("tauri build script failed");

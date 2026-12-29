@@ -1,0 +1,246 @@
+//! Reads one repository's branches through the runner: which branches exist,
+//! which are the working and main branches, one `git for-each-ref` with
+//! everything the rules need, and (for GitHub repositories) the merged pull
+//! requests that catch squash merges. Read-only, no optional locks.
+
+use std::path::Path;
+use std::time::UNIX_EPOCH;
+
+use crate::core::branches::{
+    BranchList, MergedPr, branch_format, choose_bases, parse_merged_prs, read_branches,
+};
+use crate::core::github::{GhProblem, classify_gh_error};
+use crate::core::policy::Tool;
+use crate::core::text::first_line;
+use crate::sources::github::github_repo;
+use crate::sources::runner::{RunError, Runner};
+
+/// How many merged pull requests are looked at (newest first).
+pub const MERGED_PR_LIMIT: &str = "200";
+
+/// Whether the merged pull requests (for squash merges) could be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergedPrs {
+    Read,
+    /// No origin on GitHub: only Git ancestry counts.
+    NotGithub,
+    /// Couldn't be read: squash-merged branches may show as not merged.
+    Failed {
+        title: String,
+        offline: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchesReading {
+    Ok {
+        list: BranchList,
+        /// When this repository last fetched (Unix seconds), if ever: the
+        /// GitHub side is as of then.
+        fetched_at: Option<u64>,
+        merged_prs: MergedPrs,
+    },
+    Failed {
+        title: String,
+        action: String,
+    },
+}
+
+fn failed(title: impl Into<String>, action: impl Into<String>) -> BranchesReading {
+    BranchesReading::Failed {
+        title: title.into(),
+        action: action.into(),
+    }
+}
+
+fn git_failure(e: &RunError) -> BranchesReading {
+    match e {
+        RunError::NotInstalled(_) => failed(
+            "Git isn't installed or isn't on PATH",
+            "Install Git for Windows from git-scm.com, then press F5.",
+        ),
+        RunError::TimedOut { after, .. } => failed(
+            format!(
+                "Git took longer than {} s to list the branches",
+                after.as_secs()
+            ),
+            "It may be very large or on a slow drive. Press F5 to try again.",
+        ),
+        other => failed(
+            format!("Git couldn't list the branches ({other})"),
+            "Press F5. If it keeps happening, restart Overlook.",
+        ),
+    }
+}
+
+/// Runs git in `repo`; a failed run becomes the reading to return.
+fn git(runner: &dyn Runner, repo: &Path, args: &[&str]) -> Result<String, Box<BranchesReading>> {
+    let out = runner
+        .run(Tool::Git, Some(repo), args)
+        .map_err(|e| Box::new(git_failure(&e)))?;
+    if out.success() {
+        Ok(out.stdout)
+    } else if out
+        .stderr
+        .to_ascii_lowercase()
+        .contains("dubious ownership")
+    {
+        Err(Box::new(failed(
+            "Git won't read this repository because another Windows user owns the folder",
+            "If you trust it, run `git config --global --add safe.directory <this folder>` in a terminal, then press F5.",
+        )))
+    } else {
+        Err(Box::new(failed(
+            format!(
+                "Git couldn't list the branches: {}",
+                first_line(&out.stderr, 140)
+            ),
+            "Run `git branch -a` in this folder to see what's wrong, then press F5.",
+        )))
+    }
+}
+
+/// When the repository last fetched: FETCH_HEAD's time, in the shared git
+/// folder (worktrees share it).
+fn fetched_at(runner: &dyn Runner, repo: &Path) -> Option<u64> {
+    let out = runner
+        .run(Tool::Git, Some(repo), &["rev-parse", "--git-common-dir"])
+        .ok()
+        .filter(|o| o.success())?;
+    let dir = out.stdout.trim();
+    let dir = if Path::new(dir).is_absolute() {
+        Path::new(dir).to_path_buf()
+    } else {
+        repo.join(dir)
+    };
+    let modified = std::fs::metadata(dir.join("FETCH_HEAD"))
+        .ok()?
+        .modified()
+        .ok()?;
+    Some(modified.duration_since(UNIX_EPOCH).ok()?.as_secs())
+}
+
+fn merged_prs(runner: &dyn Runner, repo: &Path) -> (Vec<MergedPr>, MergedPrs) {
+    let gh_repo = match github_repo(runner, repo) {
+        Ok(Some(r)) => r,
+        Ok(None) => return (Vec::new(), MergedPrs::NotGithub),
+        Err(_) => {
+            return (
+                Vec::new(),
+                MergedPrs::Failed {
+                    title: "Couldn't read this repository's origin".into(),
+                    offline: false,
+                },
+            );
+        }
+    };
+    let slug = gh_repo.slug();
+    let args = [
+        "pr",
+        "list",
+        "--repo",
+        slug.as_str(),
+        "--state",
+        "merged",
+        "--limit",
+        MERGED_PR_LIMIT,
+        "--json",
+        "number,headRefName,headRefOid",
+    ];
+    let fail = |title: String, offline: bool| (Vec::new(), MergedPrs::Failed { title, offline });
+    match runner.run(Tool::Gh, None, &args) {
+        Ok(out) if out.success() => match parse_merged_prs(&out.stdout) {
+            Ok(prs) => (prs, MergedPrs::Read),
+            Err(detail) => fail(detail, false),
+        },
+        Ok(out) => match classify_gh_error(&out.stderr) {
+            GhProblem::Offline => fail("Couldn't reach GitHub".into(), true),
+            GhProblem::RateLimited => fail("GitHub's rate limit was reached".into(), true),
+            GhProblem::NotSignedIn => fail("The GitHub CLI isn't signed in".into(), false),
+            GhProblem::NotFound => {
+                fail(format!("GitHub doesn't show {slug} to your account"), false)
+            }
+            GhProblem::Other(line) => {
+                fail(format!("The GitHub CLI reported a problem: {line}"), false)
+            }
+        },
+        Err(RunError::NotInstalled(_)) => fail("The GitHub CLI isn't installed".into(), false),
+        Err(RunError::TimedOut { .. }) => fail("GitHub didn't answer in time".into(), true),
+        Err(e) => fail(format!("The GitHub CLI couldn't be started ({e})"), false),
+    }
+}
+
+/// Reads one repository's branches. `repo` is already inside the chosen
+/// folders (the command checks).
+pub fn read_repo_branches(runner: &dyn Runner, repo: &Path) -> BranchesReading {
+    if !repo.is_dir() {
+        return failed(
+            "This folder isn't there any more",
+            "It may have been moved or deleted. Press F5 to update the list.",
+        );
+    }
+    let names = match git(
+        runner,
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes/origin",
+        ],
+    ) {
+        Ok(out) => out,
+        Err(reading) => return *reading,
+    };
+    let local: Vec<&str> = names
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("refs/heads/"))
+        .collect();
+    let github: Vec<&str> = names
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("refs/remotes/origin/"))
+        .filter(|n| *n != "HEAD")
+        .collect();
+    // origin/HEAD names GitHub's default branch, when the clone recorded it.
+    let origin_head = runner
+        .run(
+            Tool::Git,
+            Some(repo),
+            &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+        )
+        .ok()
+        .filter(|o| o.success())
+        .map(|o| {
+            o.stdout
+                .trim()
+                .trim_start_matches("refs/remotes/origin/")
+                .to_string()
+        });
+    let Some(bases) = choose_bases(&local, &github, origin_head.as_deref()) else {
+        return failed(
+            "This repository has no main, master or develop branch to compare with",
+            "Branches are compared with develop or the default branch. Create one, or fetch it with the Fetch button.",
+        );
+    };
+    let format = format!("--format={}", branch_format(&bases));
+    let out = match git(
+        runner,
+        repo,
+        &[
+            "for-each-ref",
+            format.as_str(),
+            "refs/heads",
+            "refs/remotes/origin",
+        ],
+    ) {
+        Ok(out) => out,
+        Err(reading) => return *reading,
+    };
+    let (prs, merged_prs) = merged_prs(runner, repo);
+    let here = repo.to_string_lossy();
+    BranchesReading::Ok {
+        list: read_branches(&out, &bases, &prs, &here),
+        fetched_at: fetched_at(runner, repo),
+        merged_prs,
+    }
+}

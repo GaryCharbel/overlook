@@ -8,7 +8,7 @@
 //! "GitHub" means the remote-tracking branch `origin/<name>` as of the last
 //! fetch. Anything that can't be told is None, never "merged" or "in sync".
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The branches everything is compared with. `working` is where work is
 /// merged first (develop when the repository has one), `main` is what is
@@ -88,6 +88,36 @@ pub struct MergedPr {
     pub head: String,
     /// The branch's last commit when it was merged.
     pub head_oid: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MergedPrJson {
+    number: u64,
+    #[serde(default)]
+    head_ref_name: Option<String>,
+    #[serde(default)]
+    head_ref_oid: Option<String>,
+}
+
+/// Reads `gh pr list --state merged --json number,headRefName,headRefOid`.
+/// Entries without a branch name or commit are skipped (they can't match).
+pub fn parse_merged_prs(stdout: &str) -> Result<Vec<MergedPr>, String> {
+    let raw: Vec<MergedPrJson> = serde_json::from_str(stdout).map_err(|e| {
+        format!("GitHub's list of merged pull requests wasn't in the expected form ({e})")
+    })?;
+    Ok(raw
+        .into_iter()
+        .filter_map(|p| {
+            let head = p.head_ref_name.filter(|h| !h.is_empty())?;
+            let head_oid = p.head_ref_oid.filter(|o| !o.is_empty())?;
+            Some(MergedPr {
+                number: p.number,
+                head,
+                head_oid,
+            })
+        })
+        .collect())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -692,6 +722,25 @@ mod tests {
         );
         let list = read_branches(&out, &dev_bases(), &[], HERE);
         assert_eq!(list.branches[0].vs_github, Some(VsGithub::NotTracking));
+    }
+
+    #[test]
+    fn reads_merged_pull_requests() {
+        let prs = parse_merged_prs(
+            r#"[{"number":12,"headRefName":"feat/a","headRefOid":"abc"},
+                {"number":11,"headRefName":"","headRefOid":"def"},
+                {"number":10,"headRefName":"feat/b","headRefOid":null}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            prs,
+            vec![MergedPr {
+                number: 12,
+                head: "feat/a".into(),
+                head_oid: "abc".into()
+            }]
+        );
+        assert!(parse_merged_prs("nope").is_err());
     }
 
     #[test]

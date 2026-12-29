@@ -1,0 +1,71 @@
+import { useQuery } from "@tanstack/react-query";
+import { call } from "./core";
+
+/** Mirrors `core::branches` in Rust. */
+export type Place = "local" | "github" | "both";
+
+export type VsGithub =
+  { kind: "tracking"; ahead: number; behind: number } | { kind: "gone" } | { kind: "notTracking" };
+
+export type Merged =
+  | { kind: "base" }
+  | { kind: "byAncestry" }
+  | { kind: "byPullRequest"; number: number }
+  | { kind: "pullRequestThenMore"; number: number }
+  | { kind: "no" }
+  | { kind: "unknown" };
+
+export interface Branch {
+  name: string;
+  place: Place;
+  /** Local branches only. */
+  vsGithub: VsGithub | null;
+  /** Checked out in the folder being read. */
+  current: boolean;
+  /** Checked out in another worktree: its folder. */
+  worktree: string | null;
+  merged: Merged;
+  /** null when working = main, for the bases, or unknown. */
+  reachedMain: boolean | null;
+  /** Against the working branch. */
+  vsWorking: { ahead: number; behind: number } | null;
+  lastCommit: { at: number | null; author: string; subject: string };
+}
+
+export interface Bases {
+  workingName: string;
+  workingRef: string;
+  mainName: string;
+  mainRef: string;
+}
+
+export type MergedPrsInfo =
+  { state: "read" } | { state: "notGithub" } | { state: "failed"; title: string; offline: boolean };
+
+export type BranchesInfo =
+  | {
+      state: "ok";
+      list: { bases: Bases; branches: Branch[]; unparsed: number };
+      /** Unix seconds of the last fetch, if ever. */
+      fetchedAt: number | null;
+      mergedPrs: MergedPrsInfo;
+      /** Unix seconds of this reading. */
+      readAt: number;
+    }
+  | { state: "failed"; title: string; action: string };
+
+const FIVE_MINUTES = 5 * 60_000;
+
+export const branchesKey = (path: string) => ["branches", path] as const;
+
+/** One repository's branches. Refreshed on F5, on focus when older than five
+ * minutes, and after a fetch. */
+export function useRepoBranches(path: string | null) {
+  return useQuery({
+    queryKey: branchesKey(path ?? ""),
+    queryFn: () => call<BranchesInfo>("repo_branches", { path }),
+    enabled: !!path,
+    retry: false,
+    staleTime: FIVE_MINUTES,
+  });
+}
