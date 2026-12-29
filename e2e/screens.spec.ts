@@ -1,0 +1,201 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// Sample data only: never real repositories or accounts.
+const ALL_GOOD = {
+  git: { state: "ok", label: "Git 2.51.1" },
+  gh: { state: "ok", label: "GitHub CLI 2.92.0" },
+  signIn: { state: "ok", label: "Signed in as octo-sample" },
+  checkedAt: 1767000000,
+};
+
+const PROBLEMS = {
+  git: { state: "ok", label: "Git 2.51.1" },
+  gh: {
+    state: "warning",
+    title: "The GitHub CLI isn't installed",
+    action: "Install it from cli.github.com and run `gh auth login`. Local data works without it.",
+  },
+  signIn: {
+    state: "unknown",
+    title: "Can't check the GitHub sign-in without the GitHub CLI",
+    action: "Install the GitHub CLI first. Local data works without it.",
+  },
+  checkedAt: 1767000000,
+};
+
+type Reply = { ok: unknown } | { err: string } | "never";
+
+async function open(page: Page, reply: Reply, opts: { theme?: string; text?: string } = {}) {
+  await page.addInitScript(
+    ({ reply, theme, text }) => {
+      // Text size is set before the app renders, as Windows text scaling would.
+      // "interactive" fires after parsing and before the module script runs.
+      if (text) {
+        document.addEventListener("readystatechange", () => {
+          if (document.readyState === "interactive") document.documentElement.style.fontSize = text;
+        });
+      }
+      if (!localStorage.getItem("overlook.theme")) localStorage.setItem("overlook.theme", theme);
+      const w = window as unknown as Record<string, unknown>;
+      w.__calls = [];
+      w.__TAURI_INTERNALS__ = {
+        invoke: (cmd: string) => {
+          (w.__calls as string[]).push(cmd);
+          if (cmd !== "tools_status") return Promise.reject(`unexpected command ${cmd}`);
+          return reply === "never"
+            ? new Promise(() => {})
+            : "ok" in reply
+              ? Promise.resolve(reply.ok)
+              : Promise.reject(reply.err);
+        },
+        transformCallback: () => 0,
+      };
+    },
+    { reply, theme: opts.theme ?? "dark", text: opts.text ?? "" },
+  );
+  await page.goto("/");
+}
+
+/**
+ * Fails if any visible element sticks out of the window or out of the
+ * content area. Measures boxes, so content clipped by overflow:hidden is
+ * caught too.
+ */
+async function expectNoOverflow(page: Page) {
+  const out = await page.evaluate(() => {
+    const vw = document.documentElement.clientWidth;
+    const content = document.querySelector(".content")!.getBoundingClientRect();
+    const bad: string[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>(".app *")) {
+      const r = el.getBoundingClientRect();
+      if (
+        r.width === 0 ||
+        r.height === 0 ||
+        el.closest(".visually-hidden, .nav-label, .brand-name")
+      ) {
+        continue;
+      }
+      const inContent = el.closest(".content") !== null;
+      const limitRight = inContent ? content.right : vw;
+      const limitLeft = inContent ? content.left : 0;
+      if (r.right > limitRight + 1 || r.left < limitLeft - 1) {
+        bad.push(`${el.tagName}.${el.className} [${Math.round(r.left)}..${Math.round(r.right)}]`);
+      }
+    }
+    return bad.slice(0, 5);
+  });
+  expect(out, "elements outside the window or content area").toEqual([]);
+}
+
+const shot = (name: string) => ({ path: `e2e/screens/${name}.png` });
+
+test("setup: all working, dark", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD });
+  await expect(page.getByText("Signed in as octo-sample")).toBeVisible();
+  await expectNoOverflow(page);
+  // At 1100x700 and normal text the whole screen fits without scrolling.
+  const fits = await page.evaluate(() => {
+    const c = document.querySelector(".content")!;
+    return c.scrollHeight <= c.clientHeight;
+  });
+  expect(fits).toBe(true);
+  expect(await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)).toEqual([
+    "tools_status",
+  ]);
+  await page.screenshot(shot("setup-dark"));
+});
+
+test("setup: all working, light", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { theme: "light" });
+  await expect(page.getByText("Signed in as octo-sample")).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("setup-light"));
+});
+
+test("setup: problems with actions", async ({ page }) => {
+  await open(page, { ok: PROBLEMS });
+  await expect(page.getByText("The GitHub CLI isn't installed")).toBeVisible();
+  await expect(page.getByText("Unknown")).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("setup-problems-dark"));
+});
+
+test("setup: 200% text still fits", async ({ page }) => {
+  await open(page, { ok: PROBLEMS }, { text: "200%" });
+  await expect(page.getByText("The GitHub CLI isn't installed")).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("setup-text-200"));
+});
+
+test("setup: loading", async ({ page }) => {
+  await open(page, "never");
+  await expect(page.getByRole("status")).toBeAttached();
+  await page.screenshot(shot("setup-loading"));
+});
+
+test("setup: error", async ({ page }) => {
+  await open(page, {
+    err: "The tools check stopped unexpectedly (task cancelled). Press Check again.",
+  });
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("setup-error"));
+});
+
+test("keyboard: tab reaches every control with a visible focus ring", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD });
+  await expect(page.getByText("Git 2.51.1")).toBeVisible();
+  const reached: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press("Tab");
+    const info = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el || el === document.body) return null;
+      const style = getComputedStyle(el);
+      return {
+        name: el.getAttribute("aria-label") ?? el.textContent?.trim() ?? el.tagName,
+        ring: style.outlineStyle !== "none" && style.outlineWidth !== "0px",
+      };
+    });
+    if (info) {
+      expect(info.ring, `focus ring on ${info.name}`).toBe(true);
+      reached.push(info.name);
+    }
+  }
+  for (const name of ["Setup", "Check again", "Dark", "Light"]) {
+    expect(reached).toContain(name);
+  }
+});
+
+test("theme: a saved light theme is applied before the app paints", async ({ page }) => {
+  // Hold the app bundle back: only the head script can have set the theme.
+  await page.route("**/assets/*.js", async (route) => {
+    await new Promise((r) => setTimeout(r, 800));
+    await route.continue();
+  });
+  await page.addInitScript(() => localStorage.setItem("overlook.theme", "light"));
+  await page.goto("/", { waitUntil: "commit" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme !== undefined);
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("light");
+  expect(await page.locator(".app").count()).toBe(0);
+});
+
+test("theme: choosing a theme sticks after a restart", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD });
+  await page.getByRole("button", { name: "Light" }).click();
+  await expect(page.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("light");
+});
+
+test("keyboard: F5 re-checks instead of reloading", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD });
+  await expect(page.getByText("Git 2.51.1")).toBeVisible();
+  await page.evaluate(() => ((window as unknown as { __marker: number }).__marker = 1));
+  await page.keyboard.press("F5");
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __calls: string[] }).__calls.length))
+    .toBe(2);
+  // Same page: a reload would have dropped the marker.
+  expect(await page.evaluate(() => (window as unknown as { __marker?: number }).__marker)).toBe(1);
+});

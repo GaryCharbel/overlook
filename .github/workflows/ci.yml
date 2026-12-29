@@ -65,3 +65,15 @@ jobs:
         run: |
           npm test
           cargo test --manifest-path src-tauri/Cargo.toml
+
+      # Sample-data renders in Edge (same engine as WebView2); also checks
+      # overflow at 1100x700 and 200 % text, and keyboard focus.
+      - name: Screens
+        run: npx playwright test
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screens
+          path: e2e/screens/
+          if-no-files-found: ignore
