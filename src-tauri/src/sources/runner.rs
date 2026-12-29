@@ -200,7 +200,9 @@ impl Runner for SystemRunner {
                 }
             }
         })?;
-        wait_with_timeout(tool, child, self.timeout)
+        // Into a job straight away, before the command can start children.
+        let tree = tree_for(&child);
+        wait_with_timeout(tool, child, tree, self.timeout)
     }
 }
 
@@ -214,7 +216,36 @@ fn drain(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<String> {
     rx
 }
 
-fn wait_with_timeout(tool: Tool, mut child: Child, timeout: Duration) -> Result<Output, RunError> {
+/// Ends the command's whole process tree when dropped or terminated. On
+/// other platforms only the direct child is handled (Overlook is Windows
+/// only; this keeps the crate compiling for tooling elsewhere).
+#[cfg(windows)]
+type Tree = Option<super::job::Job>;
+#[cfg(not(windows))]
+type Tree = ();
+
+#[cfg(windows)]
+fn tree_for(child: &Child) -> Tree {
+    super::job::Job::for_child(child)
+}
+#[cfg(not(windows))]
+fn tree_for(_child: &Child) -> Tree {}
+
+#[cfg(windows)]
+fn end_tree(tree: &Tree) {
+    if let Some(job) = tree {
+        job.terminate();
+    }
+}
+#[cfg(not(windows))]
+fn end_tree(_tree: &Tree) {}
+
+fn wait_with_timeout(
+    tool: Tool,
+    mut child: Child,
+    tree: Tree,
+    timeout: Duration,
+) -> Result<Output, RunError> {
     // Read both pipes while waiting so a chatty process can't fill a pipe
     // buffer and block forever.
     let stdout = child.stdout.take().map(drain);
@@ -224,6 +255,7 @@ fn wait_with_timeout(tool: Tool, mut child: Child, timeout: Duration) -> Result<
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() >= timeout => {
+                end_tree(&tree);
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(RunError::TimedOut {
@@ -240,8 +272,10 @@ fn wait_with_timeout(tool: Tool, mut child: Child, timeout: Duration) -> Result<
             }
         }
     };
-    // Bounded: if a grandchild still holds a pipe, take what's there later
-    // rather than hang (the reader thread ends when the grandchild does).
+    // The command is done: end anything it left running (closing the job
+    // kills the rest of the tree), which also releases the output pipes.
+    drop(tree);
+    // Still bounded, in case a process escaped the job.
     let deadline = Instant::now() + DRAIN_GRACE;
     let join = |rx: Option<mpsc::Receiver<String>>| {
         rx.and_then(|rx| {
@@ -255,4 +289,69 @@ fn wait_with_timeout(tool: Tool, mut child: Child, timeout: Duration) -> Result<
         stdout: join(stdout),
         stderr: join(stderr),
     })
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn alive(pid: u32) -> bool {
+        let out = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()
+            .expect("tasklist");
+        String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+    }
+
+    /// A command that starts a long-running child, then times out: the
+    /// child must end with it (issue #2).
+    #[test]
+    fn timeout_ends_the_whole_process_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("child.pid");
+        let script = format!(
+            "$p = Start-Process -FilePath ping -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru;              Set-Content -Path '{}' -Value $p.Id; Start-Sleep -Seconds 60",
+            pid_file.display()
+        );
+        let child = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let tree = tree_for(&child);
+        assert!(tree.is_some(), "job object could not be created");
+
+        // Wait until the grandchild is running.
+        let started = Instant::now();
+        let pid: u32 = loop {
+            if let Some(pid) = std::fs::read_to_string(&pid_file)
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+            {
+                break pid;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "child never started"
+            );
+            thread::sleep(Duration::from_millis(100));
+        };
+        assert!(
+            alive(pid),
+            "grandchild should be running before the timeout"
+        );
+
+        let err =
+            wait_with_timeout(Tool::Git, child, tree, Duration::from_millis(200)).unwrap_err();
+        assert!(matches!(err, RunError::TimedOut { .. }), "{err:?}");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while alive(pid) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert!(!alive(pid), "the grandchild outlived the timeout");
+    }
 }
