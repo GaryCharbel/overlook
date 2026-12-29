@@ -136,6 +136,7 @@ fn sample() -> Sample {
     commit(&clone, "a fix");
     git(&clone, &["switch", "-q", "develop"]);
     git(&clone, &["merge", "-q", "--ff-only", "fix/merged"]);
+    commit(&clone, "develop moves on");
     git(&clone, &["push", "-q", "origin", "develop"]);
     // feature/pushed: pushed with upstream, then one more local commit.
     git(&clone, &["switch", "-q", "-c", "feature/pushed"]);
@@ -231,6 +232,7 @@ fn reads_every_branch_with_where_it_lives_and_whether_its_merged() {
     let wip = get("wip/local");
     assert_eq!(wip.place, Place::Local);
     let wt = wip.worktree.as_deref().expect("open in the worktree");
+    assert!(!wip.worktree_missing);
     assert!(
         overlook_lib::core::branches::same_folder(wt, &s.worktree.to_string_lossy()),
         "{wt} vs {:?}",
@@ -309,6 +311,23 @@ fn a_worktree_reads_the_same_branches_and_marks_its_own_checkout() {
 }
 
 #[test]
+fn a_worktree_whose_folder_was_deleted_is_marked_missing() {
+    let s = sample();
+    std::fs::remove_dir_all(&s.worktree).unwrap();
+    let runner = FakeGh::new(ok("[]"));
+    let BranchesReading::Ok { list, .. } = read_repo_branches(&runner, &s.clone) else {
+        panic!("expected a reading");
+    };
+    let wip = list
+        .branches
+        .iter()
+        .find(|b| b.name == "wip/local")
+        .unwrap();
+    assert!(wip.worktree.is_some());
+    assert!(wip.worktree_missing);
+}
+
+#[test]
 fn no_branch_to_compare_with_says_what_to_do() {
     let dir = tempfile::tempdir().unwrap();
     git(dir.path(), &["init", "-q", "-b", "feature/only"]);
@@ -331,6 +350,7 @@ fn a_repository_without_github_uses_git_only() {
     git(dir.path(), &["init", "-q", "-b", "main"]);
     commit(dir.path(), "first");
     git(dir.path(), &["branch", "topic"]);
+    commit(dir.path(), "main moves on");
     let runner = FakeGh::new(ok("[]"));
     let BranchesReading::Ok {
         list,
@@ -345,4 +365,77 @@ fn a_repository_without_github_uses_git_only() {
     let topic = list.branches.iter().find(|b| b.name == "topic").unwrap();
     assert_eq!(topic.merged, Merged::ByAncestry);
     assert!(runner.gh_calls.lock().unwrap().is_empty());
+}
+
+/// Real git, except the full `for-each-ref` answers with `stderr` for its
+/// first `fail_times` calls.
+struct GitFailsFirst {
+    real: SystemRunner,
+    stderr: &'static str,
+    fail_times: Mutex<u32>,
+}
+
+impl Runner for GitFailsFirst {
+    fn run(&self, tool: Tool, cwd: Option<&Path>, args: &[&str]) -> Result<Output, RunError> {
+        let full = args.first() == Some(&"for-each-ref")
+            && args.iter().any(|a| a.contains("ahead-behind"));
+        let mut left = self.fail_times.lock().unwrap();
+        if tool == Tool::Git && full && *left > 0 {
+            *left -= 1;
+            return Ok(Output {
+                code: Some(128),
+                stdout: String::new(),
+                stderr: self.stderr.into(),
+            });
+        }
+        drop(left);
+        if tool == Tool::Gh {
+            return ok("[]");
+        }
+        self.real.run(tool, cwd, args)
+    }
+}
+
+#[test]
+fn a_base_vanishing_mid_read_is_read_again() {
+    let s = sample();
+    let runner = GitFailsFirst {
+        real: SystemRunner::default(),
+        stderr: "fatal: failed to find 'refs/remotes/origin/develop'",
+        fail_times: Mutex::new(1),
+    };
+    assert!(matches!(
+        read_repo_branches(&runner, &s.clone),
+        BranchesReading::Ok { .. }
+    ));
+    // Twice in a row: says so instead of retrying forever.
+    let runner = GitFailsFirst {
+        real: SystemRunner::default(),
+        stderr: "fatal: failed to find 'refs/remotes/origin/develop'",
+        fail_times: Mutex::new(5),
+    };
+    match read_repo_branches(&runner, &s.clone) {
+        BranchesReading::Failed { title, action } => {
+            assert!(title.contains("changed while it was reading"), "{title}");
+            assert!(action.contains("F5"), "{action}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_old_git_says_which_version_is_needed() {
+    let s = sample();
+    let runner = GitFailsFirst {
+        real: SystemRunner::default(),
+        stderr: "fatal: unknown field name: ahead-behind:refs/remotes/origin/develop",
+        fail_times: Mutex::new(5),
+    };
+    match read_repo_branches(&runner, &s.clone) {
+        BranchesReading::Failed { title, action } => {
+            assert!(title.contains("Git 2.41"), "{title}");
+            assert!(action.contains("winget upgrade Git.Git"), "{action}");
+        }
+        other => panic!("{other:?}"),
+    }
 }

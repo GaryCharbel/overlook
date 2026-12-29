@@ -5,13 +5,17 @@ import { call } from "./core";
 export type Place = "local" | "github" | "both";
 
 export type VsGithub =
-  { kind: "tracking"; ahead: number; behind: number } | { kind: "gone" } | { kind: "notTracking" };
+  | { kind: "tracking"; ahead: number; behind: number }
+  | { kind: "gone" }
+  | { kind: "notTracking" }
+  | { kind: "unknown" };
 
 export type Merged =
   | { kind: "base" }
   | { kind: "byAncestry" }
   | { kind: "byPullRequest"; number: number }
-  | { kind: "pullRequestThenMore"; number: number }
+  | { kind: "noCommitsOfItsOwn" }
+  | { kind: "pullRequestDiffers"; number: number }
   | { kind: "no" }
   | { kind: "unknown" };
 
@@ -24,6 +28,8 @@ export interface Branch {
   current: boolean;
   /** Checked out in another worktree: its folder. */
   worktree: string | null;
+  /** That worktree's folder no longer exists. */
+  worktreeMissing: boolean;
   merged: Merged;
   /** null when working = main, for the bases, or unknown. */
   reachedMain: boolean | null;
@@ -45,7 +51,13 @@ export type MergedPrsInfo =
 export type BranchesInfo =
   | {
       state: "ok";
-      list: { bases: Bases; branches: Branch[]; unparsed: number };
+      list: {
+        bases: Bases;
+        branches: Branch[];
+        unparsed: number;
+        /** Any GitHub (origin) branch is known. */
+        githubKnown: boolean;
+      };
       /** Unix seconds of the last fetch, if ever. */
       fetchedAt: number | null;
       mergedPrs: MergedPrsInfo;

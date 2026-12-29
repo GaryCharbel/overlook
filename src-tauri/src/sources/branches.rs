@@ -7,7 +7,8 @@ use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use crate::core::branches::{
-    BranchList, MergedPr, branch_format, choose_bases, parse_merged_prs, read_branches,
+    BranchList, MERGED_PR_FIELDS, MergedPr, branch_format, choose_bases, parse_merged_prs,
+    read_branches,
 };
 use crate::core::github::{GhProblem, classify_gh_error};
 use crate::core::policy::Tool;
@@ -83,6 +84,16 @@ fn git(runner: &dyn Runner, repo: &Path, args: &[&str]) -> Result<String, Box<Br
     } else if out
         .stderr
         .to_ascii_lowercase()
+        .contains("unknown field name")
+    {
+        // %(ahead-behind:...) and %(worktreepath) need a recent Git.
+        Err(Box::new(failed(
+            "This Git is too old to compare branches (Overlook needs Git 2.41 or newer)",
+            "Update Git for Windows (`winget upgrade Git.Git`), then press F5.",
+        )))
+    } else if out
+        .stderr
+        .to_ascii_lowercase()
         .contains("dubious ownership")
     {
         Err(Box::new(failed(
@@ -145,7 +156,7 @@ fn merged_prs(runner: &dyn Runner, repo: &Path) -> (Vec<MergedPr>, MergedPrs) {
         "--limit",
         MERGED_PR_LIMIT,
         "--json",
-        "number,headRefName,headRefOid",
+        MERGED_PR_FIELDS,
     ];
     let fail = |title: String, offline: bool| (Vec::new(), MergedPrs::Failed { title, offline });
     match runner.run(Tool::Gh, None, &args) {
@@ -171,13 +182,34 @@ fn merged_prs(runner: &dyn Runner, repo: &Path) -> (Vec<MergedPr>, MergedPrs) {
 }
 
 /// Reads one repository's branches. `repo` is already inside the chosen
-/// folders (the command checks).
+/// folders (the command checks). If a branch it compares with disappears
+/// between two git calls (a fetch pruning it), it reads once more.
 pub fn read_repo_branches(runner: &dyn Runner, repo: &Path) -> BranchesReading {
+    match read_once(runner, repo) {
+        Attempt::BaseVanished => match read_once(runner, repo) {
+            Attempt::Done(reading) => reading,
+            Attempt::BaseVanished => failed(
+                "A branch Overlook compares with changed while it was reading",
+                "Press F5 to read the branches again.",
+            ),
+        },
+        Attempt::Done(reading) => reading,
+    }
+}
+
+enum Attempt {
+    Done(BranchesReading),
+    /// `for-each-ref` couldn't find the working or main branch.
+    BaseVanished,
+}
+
+fn read_once(runner: &dyn Runner, repo: &Path) -> Attempt {
+    use Attempt::Done;
     if !repo.is_dir() {
-        return failed(
+        return Done(failed(
             "This folder isn't there any more",
             "It may have been moved or deleted. Press F5 to update the list.",
-        );
+        ));
     }
     let names = match git(
         runner,
@@ -190,7 +222,7 @@ pub fn read_repo_branches(runner: &dyn Runner, repo: &Path) -> BranchesReading {
         ],
     ) {
         Ok(out) => out,
-        Err(reading) => return *reading,
+        Err(reading) => return Done(*reading),
     };
     let local: Vec<&str> = names
         .lines()
@@ -217,30 +249,39 @@ pub fn read_repo_branches(runner: &dyn Runner, repo: &Path) -> BranchesReading {
                 .to_string()
         });
     let Some(bases) = choose_bases(&local, &github, origin_head.as_deref()) else {
-        return failed(
+        return Done(failed(
             "This repository has no main, master or develop branch to compare with",
             "Branches are compared with develop or the default branch. Create one, or fetch it with the Fetch button.",
-        );
+        ));
     };
     let format = format!("--format={}", branch_format(&bases));
-    let out = match git(
-        runner,
-        repo,
-        &[
-            "for-each-ref",
-            format.as_str(),
-            "refs/heads",
-            "refs/remotes/origin",
-        ],
-    ) {
-        Ok(out) => out,
-        Err(reading) => return *reading,
+    let args = [
+        "for-each-ref",
+        format.as_str(),
+        "refs/heads",
+        "refs/remotes/origin",
+    ];
+    let out = match runner.run(Tool::Git, Some(repo), &args) {
+        Ok(o) if !o.success() && o.stderr.to_ascii_lowercase().contains("failed to find") => {
+            return Attempt::BaseVanished;
+        }
+        _ => match git(runner, repo, &args) {
+            Ok(out) => out,
+            Err(reading) => return Done(*reading),
+        },
     };
     let (prs, merged_prs) = merged_prs(runner, repo);
     let here = repo.to_string_lossy();
-    BranchesReading::Ok {
-        list: read_branches(&out, &bases, &prs, &here),
+    let mut list = read_branches(&out, &bases, &prs, &here);
+    // Git keeps listing a worktree whose folder was deleted by hand.
+    for b in &mut list.branches {
+        if let Some(folder) = &b.worktree {
+            b.worktree_missing = !Path::new(folder).is_dir();
+        }
+    }
+    Done(BranchesReading::Ok {
+        list,
         fetched_at: fetched_at(runner, repo),
         merged_prs,
-    }
+    })
 }
