@@ -20,4 +20,6 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -j 2 -- -D warni
 step "Tests"
 npm test
 cargo test --manifest-path src-tauri/Cargo.toml -j 2 -- --test-threads=2
+step "Screens (Playwright, sample data)"
+npx playwright test
 printf '\n\033[1;32m✔ All checks passed\033[0m\n'
