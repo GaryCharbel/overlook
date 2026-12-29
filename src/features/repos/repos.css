@@ -108,3 +108,14 @@
 .tag-quiet {
   color: var(--text-muted);
 }
+.repo-github-failed {
+  display: grid;
+  gap: var(--space-1);
+}
+.repo-github-failed .status-chip {
+  justify-self: start;
+}
+.repo-github-failed .tool-problem,
+.repo-github-failed .tool-action {
+  margin: 0;
+}

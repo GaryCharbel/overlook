@@ -211,12 +211,7 @@ pub fn classify_gh_error(stderr: &str) -> GhProblem {
     {
         GhProblem::Offline
     } else {
-        let line = stderr
-            .lines()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .unwrap_or("");
-        GhProblem::Other(line.chars().take(140).collect())
+        GhProblem::Other(crate::core::text::first_line(stderr, 140))
     }
 }
 
@@ -368,5 +363,15 @@ mod tests {
             classify_gh_error("\nsomething odd happened\nmore"),
             GhProblem::Other("something odd happened".into())
         );
+        // The shown line drops git's "fatal: " and is cut with an ellipsis.
+        let long = format!("fatal: {}", "x".repeat(200));
+        match classify_gh_error(&long) {
+            GhProblem::Other(line) => {
+                assert!(!line.starts_with("fatal"), "{line}");
+                assert_eq!(line.chars().count(), 141, "{line}");
+                assert!(line.ends_with('…'));
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }
