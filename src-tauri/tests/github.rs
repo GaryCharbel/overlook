@@ -9,6 +9,7 @@ use std::sync::Mutex;
 
 use overlook_lib::core::github::PrSummary;
 use overlook_lib::core::policy::{self, Tool};
+use overlook_lib::core::pulls::{Blocker, PrState};
 use overlook_lib::sources::github::{GithubReading, read_github, read_github_all};
 use overlook_lib::sources::runner::{Output, RunError, Runner, SystemRunner};
 
@@ -76,8 +77,14 @@ fn out(code: i32, stdout: &str, stderr: &str) -> Result<Output, RunError> {
 }
 
 const TWO_PRS: &str = r#"[
-  {"number":2,"isDraft":true,"statusCheckRollup":[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]},
-  {"number":1,"isDraft":false,"statusCheckRollup":[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]}
+  {"number":2,"title":"Try a thing","headRefName":"feature/try","baseRefName":"main",
+   "author":{"login":"octocat","is_bot":false},"isDraft":true,"mergeable":"MERGEABLE",
+   "mergeStateStatus":"DRAFT","reviewDecision":"","updatedAt":"2026-12-29T10:00:00Z",
+   "statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"FAILURE"}]},
+  {"number":1,"title":"Fix a bug","headRefName":"fix/bug","baseRefName":"main",
+   "author":{"login":"octocat","is_bot":false},"isDraft":false,"mergeable":"MERGEABLE",
+   "mergeStateStatus":"CLEAN","reviewDecision":"APPROVED","updatedAt":"2026-12-28T10:00:00Z",
+   "statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}
 ]"#;
 
 #[test]
@@ -85,8 +92,21 @@ fn reads_open_pull_requests_for_the_origin_repository() {
     let repo = repo_with_origin(Some("https://github.com/octo-org/sample.git"));
     let runner = FakeGh::new(out(0, TWO_PRS, ""));
     match read_github(&runner, repo.path()) {
-        GithubReading::Ok { repo: gh, prs } => {
+        GithubReading::Ok {
+            repo: gh,
+            prs,
+            pulls,
+        } => {
             assert_eq!(gh.slug(), "octo-org/sample");
+            // The pull requests come from the same reading as the counts.
+            assert_eq!(pulls.len(), 2);
+            assert_eq!(pulls[0].state, PrState::Draft);
+            assert_eq!(
+                pulls[0].blockers,
+                vec![Blocker::Draft, Blocker::ChecksFailing]
+            );
+            assert_eq!(pulls[0].url, "https://github.com/octo-org/sample/pull/2");
+            assert_eq!(pulls[1].state, PrState::Ready);
             assert_eq!(
                 prs,
                 PrSummary {
@@ -110,6 +130,19 @@ fn reads_open_pull_requests_for_the_origin_repository() {
         "{calls:?}"
     );
     assert!(!calls[0].iter().any(|a| a.contains("token")), "{calls:?}");
+    let fields = calls[0]
+        .windows(2)
+        .find(|w| w[0] == "--json")
+        .map(|w| w[1].clone())
+        .unwrap();
+    for f in [
+        "mergeable",
+        "mergeStateStatus",
+        "reviewDecision",
+        "statusCheckRollup",
+    ] {
+        assert!(fields.split(',').any(|x| x == f), "{fields}");
+    }
 }
 
 #[test]

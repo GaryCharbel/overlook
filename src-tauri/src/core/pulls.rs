@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::github::{CheckJson, GithubRepo, PR_LIMIT, Verdict, verdict};
+use super::github::{CheckJson, GithubRepo, PR_LIMIT, PrSummary, Verdict, verdict};
 
 /// The fields asked of `gh pr list --json`.
 pub const PR_FIELDS: &str = "number,title,headRefName,baseRefName,author,isDraft,\
@@ -130,15 +130,15 @@ pub struct PullList {
 #[serde(rename_all = "camelCase")]
 struct PrJson {
     number: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     head_ref_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     base_ref_name: String,
     #[serde(default)]
     author: Option<AuthorJson>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     is_draft: bool,
     #[serde(default)]
     mergeable: Option<String>,
@@ -146,10 +146,20 @@ struct PrJson {
     merge_state_status: Option<String>,
     #[serde(default)]
     review_decision: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     status_check_rollup: Vec<CheckJson>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     updated_at: String,
+}
+
+/// A field GitHub prints as `null` reads as its empty value instead of
+/// failing the whole repository.
+fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
 #[derive(Deserialize)]
@@ -346,6 +356,29 @@ pub fn parse_pulls(stdout: &str, repo: &GithubRepo) -> Result<PullList, String> 
         })
         .collect();
     Ok(PullList { prs, more })
+}
+
+/// The counts shown on a repository card, from the same reading.
+pub fn summarize(list: &PullList) -> PrSummary {
+    let mut s = PrSummary {
+        more: list.more,
+        ..PrSummary::default()
+    };
+    for pr in &list.prs {
+        s.open += 1;
+        if pr.draft {
+            s.drafts += 1;
+        }
+        let c = &pr.checks;
+        if c.failed > 0 {
+            s.failing += 1;
+        } else if c.running > 0 {
+            s.running += 1;
+        } else if c.unknown > 0 {
+            s.unknown += 1;
+        }
+    }
+    s
 }
 
 #[cfg(test)]
@@ -677,5 +710,124 @@ mod tests {
         ));
         assert_eq!(pr.blockers, vec![Blocker::BlockedByRules]);
         assert_eq!(pr.state, PrState::Blocked);
+    }
+
+    fn summary(json: &str) -> PrSummary {
+        summarize(&parse_pulls(json, &repo()).unwrap())
+    }
+
+    #[test]
+    fn summarizes_pull_requests_and_checks() {
+        // Shape gh 2.92 prints.
+        let out = r#"[
+          {"number":5,"isDraft":false,"statusCheckRollup":[
+            {"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},
+            {"__typename":"CheckRun","name":"installer","status":"COMPLETED","conclusion":"SKIPPED"}]},
+          {"number":4,"isDraft":true,"statusCheckRollup":[
+            {"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"FAILURE"},
+            {"__typename":"CheckRun","name":"lint","status":"IN_PROGRESS","conclusion":""}]},
+          {"number":3,"isDraft":false,"statusCheckRollup":[
+            {"__typename":"CheckRun","name":"ci","status":"QUEUED","conclusion":null}]},
+          {"number":2,"isDraft":false,"statusCheckRollup":[
+            {"__typename":"StatusContext","context":"deploy","state":"ERROR"}]},
+          {"number":1,"isDraft":false,"statusCheckRollup":[]}
+        ]"#;
+        assert_eq!(
+            summary(out),
+            PrSummary {
+                open: 5,
+                more: false,
+                drafts: 1,
+                failing: 2,
+                running: 1,
+                unknown: 0,
+            }
+        );
+        assert_eq!(summary("[]"), PrSummary::default());
+    }
+
+    #[test]
+    fn check_states_that_arent_clearly_fine_are_not_called_fine() {
+        let one = |check: &str| {
+            summary(&format!(
+                r#"[{{"number":1,"isDraft":false,"statusCheckRollup":[{check}]}}]"#
+            ))
+        };
+        let fine = |c: &str| {
+            one(c)
+                == PrSummary {
+                    open: 1,
+                    ..PrSummary::default()
+                }
+        };
+        assert!(fine(r#"{"status":"COMPLETED","conclusion":"NEUTRAL"}"#));
+        assert!(fine(r#"{"status":"COMPLETED","conclusion":"SKIPPED"}"#));
+        assert!(fine(r#"{"state":"SUCCESS"}"#));
+        for c in [
+            r#"{"status":"COMPLETED","conclusion":""}"#,
+            r#"{"status":"COMPLETED","conclusion":null}"#,
+            r#"{"status":"COMPLETED","conclusion":"STALE"}"#,
+            r#"{"status":"COMPLETED","conclusion":"SOMETHING_NEW"}"#,
+            r#"{}"#,
+        ] {
+            assert_eq!(one(c).unknown, 1, "{c}");
+        }
+        for c in [
+            r#"{"state":"PENDING"}"#,
+            r#"{"state":"EXPECTED"}"#,
+            r#"{"status":"WAITING"}"#,
+        ] {
+            assert_eq!(one(c).running, 1, "{c}");
+        }
+    }
+
+    #[test]
+    fn summary_flags_more_than_the_limit() {
+        let many: Vec<String> = (0..PR_LIMIT + 1)
+            .map(|i| format!(r#"{{"number":{i}}}"#))
+            .collect();
+        let json = format!("[{}]", many.join(","));
+        let s = summary(&json);
+        assert_eq!((s.open as usize, s.more), (PR_LIMIT, true));
+        // The list and the counts agree.
+        assert_eq!(parse_pulls(&json, &repo()).unwrap().prs.len(), PR_LIMIT);
+    }
+
+    /// Review note on PR #27: drafts are counted the way the rules decide
+    /// them (either field saying draft), and check precedence holds within
+    /// one pull request.
+    #[test]
+    fn summary_follows_the_rules() {
+        let s = summary(r#"[{"number":1,"isDraft":false,"mergeStateStatus":"DRAFT"}]"#);
+        assert_eq!(s.drafts, 1);
+        let run = r#"{"status":"IN_PROGRESS"}"#;
+        let unk = r#"{"status":"COMPLETED","conclusion":"STALE"}"#;
+        let fail = r#"{"status":"COMPLETED","conclusion":"FAILURE"}"#;
+        let s = summary(&format!(
+            r#"[{{"number":1,"statusCheckRollup":[{run},{unk}]}}]"#
+        ));
+        assert_eq!((s.running, s.unknown), (1, 0));
+        let s = summary(&format!(
+            r#"[{{"number":1,"statusCheckRollup":[{unk},{fail}]}}]"#
+        ));
+        assert_eq!((s.failing, s.unknown), (1, 0));
+    }
+
+    #[test]
+    fn null_text_fields_read_as_empty() {
+        let pr = parse_pulls(
+            r#"[{"number":3,"title":null,"headRefName":null,"baseRefName":null,
+            "isDraft":null,"statusCheckRollup":null,"updatedAt":null}]"#,
+            &repo(),
+        )
+        .unwrap()
+        .prs
+        .remove(0);
+        assert_eq!(
+            (pr.title.as_str(), pr.head.as_str(), pr.draft),
+            ("", "", false)
+        );
+        // Still not ready: GitHub said nothing about merging.
+        assert_eq!(pr.state, PrState::Unclear);
     }
 }

@@ -15,9 +15,61 @@ export interface PrSummary {
   unknown: number;
 }
 
+/** Mirrors `core::pulls` in Rust. */
+export type Blocker =
+  | { kind: "draft" }
+  | { kind: "conflicts" }
+  | { kind: "checksFailing" }
+  | { kind: "changesRequested" }
+  | { kind: "reviewRequired" }
+  | { kind: "behindBase" }
+  | { kind: "checksRunning" }
+  | { kind: "blockedByRules" };
+
+export type Unclear =
+  | { kind: "stillChecking" }
+  | { kind: "checksUnknown" }
+  | { kind: "checksNotListed" }
+  | {
+      kind: "unrecognised";
+      field: "mergeable" | "mergeState" | "reviewDecision";
+      value: string;
+    };
+
+export interface PullRequest {
+  number: number;
+  title: string;
+  /** Always a github.com pull request page (built in Rust). */
+  url: string;
+  head: string;
+  base: string;
+  /** Empty if GitHub didn't say. */
+  author: string;
+  authorIsBot: boolean;
+  draft: boolean;
+  /** ISO 8601. */
+  updatedAt: string;
+  checks: {
+    passed: number;
+    failed: number;
+    running: number;
+    unknown: number;
+    failedNames: string[];
+  };
+  /** Most pressing first. */
+  blockers: Blocker[];
+  unclear: Unclear[];
+  state: "draft" | "blocked" | "unclear" | "ready";
+}
+
 export type GithubInfo =
   | { state: "notGithub" }
-  | { state: "ok"; repo: { owner: string; name: string }; prs: PrSummary }
+  | {
+      state: "ok";
+      repo: { owner: string; name: string };
+      prs: PrSummary;
+      pulls: PullRequest[];
+    }
   | { state: "failed"; title: string; action: string; offline: boolean };
 
 export interface GithubResult {
