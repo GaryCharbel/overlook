@@ -55,6 +55,7 @@ const SAMPLE_REPOS = {
 const st = (over: object) => ({
   head: { kind: "branch", name: "main", oid: "0123456789abcdef0123456789abcdef01234567" },
   upstream: { name: "origin/main", ahead: 0, behind: 0, gone: false },
+  changedEntries: 0,
   staged: 0,
   unstaged: 0,
   untrackedItems: 0,
@@ -70,6 +71,7 @@ const SAMPLE_STATUS_BY_NAME: Record<string, object> = {
     status: st({
       head: { kind: "branch", name: "feature/tokens", oid: "1".repeat(40) },
       upstream: { name: "origin/feature/tokens", ahead: 2, behind: 1, gone: false },
+      changedEntries: 3,
       unstaged: 3,
       untrackedItems: 1,
     }),
@@ -89,7 +91,7 @@ const SAMPLE_STATUS_BY_NAME: Record<string, object> = {
       stashes: 1,
     }),
   },
-  notes: { state: "ok", status: st({ conflicted: 2, staged: 1 }) },
+  notes: { state: "ok", status: st({ conflicted: 2, changedEntries: 1, staged: 1 }) },
   website: {
     state: "failed",
     title: "Git won't read this repository because another Windows user owns the folder",
@@ -221,7 +223,7 @@ test("repos: list with status", async ({ page }) => {
   await open(page, { ok: ALL_GOOD }, { screen: "repos" });
   await expect(page.getByRole("heading", { name: "website" })).toBeVisible();
   await expect(page.getByText("Upstream deleted")).toBeVisible();
-  await expect(page.getByText("Only on this PC")).toBeVisible();
+  await expect(page.getByText("No upstream", { exact: true })).toBeVisible();
   await expect(page.locator(".tag", { hasText: "Worktree" })).toBeVisible();
   await expectNoOverflow(page);
   await page.screenshot(shot("repos-list"));

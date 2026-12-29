@@ -250,6 +250,8 @@ pub async fn repos_discover(
 pub struct StatusSummary {
     pub head: Head,
     pub upstream: Option<Upstream>,
+    /// Tracked files with any change, each counted once.
+    pub changed_entries: u32,
     pub staged: u32,
     pub unstaged: u32,
     pub untracked_items: u32,
@@ -282,6 +284,10 @@ pub struct StatusResult {
     pub checked_at: u64,
 }
 
+/// One status read at a time, so pressing Scan again while slow
+/// repositories are still being read can't stack up git processes.
+static STATUS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Reads branch, upstream and change counts for the given repositories.
 /// Paths outside the chosen folders are refused without running git.
 #[tauri::command]
@@ -293,6 +299,7 @@ pub async fn repos_status(
     let store = Arc::clone(&store);
     let runner = Arc::clone(&runner);
     tauri::async_runtime::spawn_blocking(move || {
+        let _one_at_a_time = STATUS.lock().unwrap_or_else(|e| e.into_inner());
         let folders = store.load()?.folders;
         // Junctions and links are resolved before the boundary check, and
         // git runs on the resolved path: nothing outside the chosen folders
@@ -307,6 +314,7 @@ pub async fn repos_status(
                             reliable: s.is_reliable(),
                             head: s.head,
                             upstream: s.upstream,
+                            changed_entries: s.changed_entries,
                             staged: s.staged,
                             unstaged: s.unstaged,
                             untracked_items: s.untracked_items,

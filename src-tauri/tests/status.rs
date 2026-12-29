@@ -185,7 +185,13 @@ fn many_repositories_keep_their_order() {
             Reading::Failed { title, .. } => panic!("{i}: {title}"),
         }
     }
-    assert!(matches!(readings[10], Reading::Failed { .. }));
+    match &readings[10] {
+        Reading::Failed { title, action } => {
+            assert!(title.contains("isn't there any more"), "{title}");
+            assert!(action.contains("Scan again"), "{action}");
+        }
+        Reading::Ok(s) => panic!("{s:?}"),
+    }
 }
 
 /// A .git folder git doesn't recognise (here: no HEAD, as after an

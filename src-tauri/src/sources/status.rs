@@ -49,6 +49,14 @@ fn first_line(text: &str) -> String {
 
 /// Reads one repository.
 pub fn read_status(runner: &dyn Runner, repo: &Path) -> Reading {
+    // A folder deleted or moved since the scan: say so, instead of the
+    // "couldn't be started" error starting git in it would give.
+    if !repo.is_dir() {
+        return failed(
+            "This folder isn't there any more",
+            "It may have been moved or deleted. Press Scan again to update the list.",
+        );
+    }
     let out = match runner.run(Tool::Git, Some(repo), STATUS_ARGS) {
         Ok(out) => out,
         Err(RunError::NotInstalled(_)) => {

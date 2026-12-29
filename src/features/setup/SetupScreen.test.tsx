@@ -386,6 +386,7 @@ describe("Repository status on the cards", () => {
   const base = {
     head: { kind: "branch", name: "main", oid: "a".repeat(40) },
     upstream: { name: "origin/main", ahead: 0, behind: 0, gone: false },
+    changedEntries: 0,
     staged: 0,
     unstaged: 0,
     untrackedItems: 0,
@@ -409,11 +410,12 @@ describe("Repository status on the cards", () => {
     await withStatus({});
     expect(statuses).toHaveBeenCalledWith("repos_status", { paths: ["C:\\Sample\\app"] });
     expect(screen.getByText("Clean")).toBeTruthy();
-    expect(screen.getByText("Up to date")).toBeTruthy();
+    expect(screen.getByText("In sync")).toBeTruthy();
   });
 
   it("shows changes, conflicts, stashes and ahead/behind in words", async () => {
     await withStatus({
+      changedEntries: 2,
       staged: 1,
       unstaged: 2,
       untrackedItems: 3,
@@ -421,19 +423,20 @@ describe("Repository status on the cards", () => {
       stashes: 2,
       upstream: { name: "origin/main", ahead: 2, behind: 1, gone: false },
     });
-    expect(screen.getByText("6 changes")).toBeTruthy();
+    // 2 changed files (one staged and edited again) + 3 untracked = 5, not 6.
+    expect(screen.getByText("5 changes")).toBeTruthy();
     expect(screen.getByText("1 conflict")).toBeTruthy();
     expect(screen.getByText("2 stashes")).toBeTruthy();
     expect(
-      screen.getByLabelText(
-        "2 commits not on origin/main yet; 1 commit on origin/main not here yet",
+      screen.getByText(
+        ": 2 commits not on origin/main yet; 1 commit on origin/main not here yet (as of the last fetch)",
       ),
     ).toBeTruthy();
   });
 
-  it("says when a branch is only on this PC, or its upstream was deleted", async () => {
+  it("says when a branch has no upstream, or its upstream was deleted", async () => {
     await withStatus({ upstream: null });
-    expect(screen.getByText("Only on this PC")).toBeTruthy();
+    expect(screen.getByText("No upstream")).toBeTruthy();
     cleanup();
     await withStatus({ upstream: { name: "origin/old", ahead: null, behind: null, gone: true } });
     expect(screen.getByText("Upstream deleted")).toBeTruthy();
@@ -442,7 +445,7 @@ describe("Repository status on the cards", () => {
   it("shows detached and unborn heads plainly", async () => {
     await withStatus({ head: { kind: "detached", oid: "abc1234def" }, upstream: null });
     expect(await screen.findByText("Detached at abc1234")).toBeTruthy();
-    expect(screen.queryByText("Only on this PC")).toBeNull();
+    expect(screen.queryByText("No upstream")).toBeNull();
   });
 
   it("marks a partly unread status instead of trusting it", async () => {
@@ -468,5 +471,23 @@ describe("Repository status on the cards", () => {
     renderApp("repos");
     expect(await screen.findByText("Can't read")).toBeTruthy();
     expect(screen.getByText(/isn't a Git repository any more/)).toBeTruthy();
+  });
+
+  it("a repository with only conflicts isn't called clean", async () => {
+    await withStatus({ conflicted: 2 });
+    expect(screen.getByText("2 conflicts")).toBeTruthy();
+    expect(screen.queryByText("Clean")).toBeNull();
+  });
+
+  it("says when a refresh failed instead of showing the old reading as current", async () => {
+    await withStatus({});
+    statuses.mockRejectedValue({
+      title: "Overlook couldn't open its settings file (Access is denied.)",
+      action: "Check that the file isn't open in another program, then press Try again.",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Scan again" }));
+    expect(await screen.findByText(/Couldn't refresh the status/)).toBeTruthy();
+    expect(screen.getByText(/isn't open in another program/)).toBeTruthy();
+    expect(screen.getByText("Clean")).toBeTruthy();
   });
 });

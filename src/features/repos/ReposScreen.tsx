@@ -113,6 +113,18 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
             </span>
           </div>
 
+          {status.error && status.data && (
+            <div className="notice notice-warning" role="alert">
+              <p className="tool-problem">
+                Couldn't refresh the status: {status.error.message}. The cards show the last
+                reading.
+              </p>
+              <p className="tool-action">
+                {status.error instanceof CoreError ? status.error.action : "Press Scan again."}
+              </p>
+            </div>
+          )}
+
           {(data.problems.length > 0 || data.truncated.length > 0) && (
             <div className="notice notice-warning" role="alert">
               {data.problems.length > 0 && (
@@ -180,7 +192,10 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
                         ? {
                             state: "failed",
                             title: status.error.message,
-                            action: "Press Scan again.",
+                            action:
+                              status.error instanceof CoreError
+                                ? status.error.action
+                                : "Press Scan again.",
                           }
                         : undefined)
                     }

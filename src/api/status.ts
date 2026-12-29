@@ -16,6 +16,8 @@ export interface Upstream {
 export interface StatusSummary {
   head: Head;
   upstream: Upstream | null;
+  /** Tracked files with any change, each counted once. */
+  changedEntries: number;
   staged: number;
   unstaged: number;
   untrackedItems: number;

@@ -22,11 +22,24 @@ function HeadLabel({ status }: { status: StatusSummary }) {
   );
 }
 
+/** A tag or chip with a hover tooltip and the same words for screen readers.
+ * Not focusable: a page of cards shouldn't add dozens of tab stops. */
+function Hint({ tip, children }: { tip: string; children: React.ReactNode }) {
+  return (
+    <Tooltip content={tip}>
+      <span className="chip-trigger">
+        {children}
+        <span className="visually-hidden">: {tip}</span>
+      </span>
+    </Tooltip>
+  );
+}
+
 function Changes({ status }: { status: StatusSummary }) {
-  const changes = status.staged + status.unstaged + status.untrackedItems;
+  const changes = status.changedEntries + status.untrackedItems;
   const parts = [
     status.staged && plural(status.staged, "staged change"),
-    status.unstaged && plural(status.unstaged, "modified file"),
+    status.unstaged && plural(status.unstaged, "unstaged change"),
     status.untrackedItems && plural(status.untrackedItems, "untracked item"),
   ].filter(Boolean);
   return (
@@ -37,11 +50,9 @@ function Changes({ status }: { status: StatusSummary }) {
       {changes === 0 && status.conflicted === 0 ? (
         <StatusChip status="ok" label="Clean" />
       ) : changes > 0 ? (
-        <Tooltip content={parts.join(", ")}>
-          <span tabIndex={0} className="chip-trigger">
-            <StatusChip status="warning" label={plural(changes, "change")} />
-          </span>
-        </Tooltip>
+        <Hint tip={parts.join(", ")}>
+          <StatusChip status="warning" label={plural(changes, "change")} />
+        </Hint>
       ) : null}
     </>
   );
@@ -52,40 +63,32 @@ function UpstreamTag({ status }: { status: StatusSummary }) {
   if (!up) {
     if (status.head.kind !== "branch") return null;
     return (
-      <Tooltip content="This branch doesn't track a branch on GitHub: as far as git knows, it exists only on this PC.">
-        <span className="tag" tabIndex={0}>
-          Only on this PC
-        </span>
-      </Tooltip>
+      <Hint tip="This branch doesn't track a remote branch. Whether it exists on GitHub is shown on the Branches screen (coming next).">
+        <span className="tag">No upstream</span>
+      </Hint>
     );
   }
   if (up.gone) {
     return (
-      <Tooltip
-        content={`${up.name} no longer exists: it was deleted on GitHub (and pruned here). Merged? Then this branch may be safe to delete.`}
+      <Hint
+        tip={`${up.name} no longer exists on the remote (deleted there and pruned here). If this branch was merged, it may be safe to delete.`}
       >
-        <span tabIndex={0} className="chip-trigger">
-          <StatusChip status="warning" label="Upstream deleted" />
-        </span>
-      </Tooltip>
+        <StatusChip status="warning" label="Upstream deleted" />
+      </Hint>
     );
   }
   if (up.ahead === null || up.behind === null) {
     return (
-      <Tooltip content={`Tracks ${up.name}; how far ahead or behind isn't known yet.`}>
-        <span tabIndex={0} className="chip-trigger">
-          <StatusChip status="unknown" label="Unknown vs upstream" />
-        </span>
-      </Tooltip>
+      <Hint tip={`Tracks ${up.name}; how far ahead or behind isn't known yet.`}>
+        <StatusChip status="unknown" label="Unknown vs upstream" />
+      </Hint>
     );
   }
   if (up.ahead === 0 && up.behind === 0) {
     return (
-      <Tooltip content={`Same commits as ${up.name}, as of the last fetch.`}>
-        <span className="tag" tabIndex={0}>
-          Up to date
-        </span>
-      </Tooltip>
+      <Hint tip={`Same commits as ${up.name}, as of the last fetch.`}>
+        <span className="tag">In sync</span>
+      </Hint>
     );
   }
   const words = [
@@ -95,13 +98,13 @@ function UpstreamTag({ status }: { status: StatusSummary }) {
     .filter(Boolean)
     .join("; ");
   return (
-    <Tooltip content={`${words} (as of the last fetch).`}>
-      <span className="tag" tabIndex={0} aria-label={words}>
+    <Hint tip={`${words} (as of the last fetch)`}>
+      <span className="tag" aria-hidden>
         {up.ahead > 0 && `↑${up.ahead}`}
         {up.ahead > 0 && up.behind > 0 && " "}
         {up.behind > 0 && `↓${up.behind}`}
       </span>
-    </Tooltip>
+    </Hint>
   );
 }
 
@@ -133,18 +136,14 @@ export function RepoStatusLine({ reading }: { reading: StatusReading | undefined
         <Changes status={s} />
         <UpstreamTag status={s} />
         {s.stashes > 0 && (
-          <Tooltip content="Changes put aside with git stash.">
-            <span className="tag" tabIndex={0}>
-              {plural(s.stashes, "stash", "stashes")}
-            </span>
-          </Tooltip>
+          <Hint tip="Changes put aside with git stash.">
+            <span className="tag">{plural(s.stashes, "stash", "stashes")}</span>
+          </Hint>
         )}
         {!s.reliable && (
-          <Tooltip content="Git printed something Overlook didn't understand, so these counts may be wrong. Run `git status` in this folder to check.">
-            <span tabIndex={0} className="chip-trigger">
-              <StatusChip status="unknown" label="Partly unread" />
-            </span>
-          </Tooltip>
+          <Hint tip="Git printed something Overlook didn't understand, so these counts may be wrong. Run git status in this folder to check.">
+            <StatusChip status="unknown" label="Partly unread" />
+          </Hint>
         )}
       </div>
     </div>
