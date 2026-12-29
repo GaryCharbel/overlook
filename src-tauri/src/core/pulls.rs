@@ -130,15 +130,15 @@ pub struct PullList {
 #[serde(rename_all = "camelCase")]
 struct PrJson {
     number: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     head_ref_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     base_ref_name: String,
     #[serde(default)]
     author: Option<AuthorJson>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     is_draft: bool,
     #[serde(default)]
     mergeable: Option<String>,
@@ -146,10 +146,20 @@ struct PrJson {
     merge_state_status: Option<String>,
     #[serde(default)]
     review_decision: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     status_check_rollup: Vec<CheckJson>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     updated_at: String,
+}
+
+/// A field GitHub prints as `null` reads as its empty value instead of
+/// failing the whole repository.
+fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
 #[derive(Deserialize)]
@@ -776,7 +786,48 @@ mod tests {
         let many: Vec<String> = (0..PR_LIMIT + 1)
             .map(|i| format!(r#"{{"number":{i}}}"#))
             .collect();
-        let s = summary(&format!("[{}]", many.join(",")));
+        let json = format!("[{}]", many.join(","));
+        let s = summary(&json);
         assert_eq!((s.open as usize, s.more), (PR_LIMIT, true));
+        // The list and the counts agree.
+        assert_eq!(parse_pulls(&json, &repo()).unwrap().prs.len(), PR_LIMIT);
+    }
+
+    /// Review note on PR #27: drafts are counted the way the rules decide
+    /// them (either field saying draft), and check precedence holds within
+    /// one pull request.
+    #[test]
+    fn summary_follows_the_rules() {
+        let s = summary(r#"[{"number":1,"isDraft":false,"mergeStateStatus":"DRAFT"}]"#);
+        assert_eq!(s.drafts, 1);
+        let run = r#"{"status":"IN_PROGRESS"}"#;
+        let unk = r#"{"status":"COMPLETED","conclusion":"STALE"}"#;
+        let fail = r#"{"status":"COMPLETED","conclusion":"FAILURE"}"#;
+        let s = summary(&format!(
+            r#"[{{"number":1,"statusCheckRollup":[{run},{unk}]}}]"#
+        ));
+        assert_eq!((s.running, s.unknown), (1, 0));
+        let s = summary(&format!(
+            r#"[{{"number":1,"statusCheckRollup":[{unk},{fail}]}}]"#
+        ));
+        assert_eq!((s.failing, s.unknown), (1, 0));
+    }
+
+    #[test]
+    fn null_text_fields_read_as_empty() {
+        let pr = parse_pulls(
+            r#"[{"number":3,"title":null,"headRefName":null,"baseRefName":null,
+            "isDraft":null,"statusCheckRollup":null,"updatedAt":null}]"#,
+            &repo(),
+        )
+        .unwrap()
+        .prs
+        .remove(0);
+        assert_eq!(
+            (pr.title.as_str(), pr.head.as_str(), pr.draft),
+            ("", "", false)
+        );
+        // Still not ready: GitHub said nothing about merging.
+        assert_eq!(pr.state, PrState::Unclear);
     }
 }
