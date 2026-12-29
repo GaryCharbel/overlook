@@ -3,6 +3,7 @@ name = "overlook"
 version = "0.1.0"
 description = "Read-only dashboard for your Git repositories"
 edition = "2024"
+license = "MIT"
 rust-version = "1.85"
 
 [lib]
