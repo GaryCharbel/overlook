@@ -43,6 +43,11 @@ const SCRUBBED_ENV: &[&str] = &[
     "GIT_TRACE2_EVENT",
     "GIT_TRACE2_PERF",
     "GIT_EXEC_PATH",
+    "GH_HOST",
+    "GH_REPO",
+    "GH_DEBUG",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
 ];
 
 /// How long to wait for the output pipes after the process exits. A
@@ -133,6 +138,8 @@ impl SystemRunner {
                     "core.untrackedCache=false",
                     "-c",
                     "protocol.ext.allow=never",
+                    "-c",
+                    "gpg.program=false",
                 ]);
                 c.env("GIT_OPTIONAL_LOCKS", "0")
                     .env("GIT_TERMINAL_PROMPT", "0")
