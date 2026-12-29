@@ -918,5 +918,9 @@ describe("Pull requests screen", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Fix login/ }));
     expect(await screen.findByText(/Windows couldn't open the browser/)).toBeTruthy();
     expect(screen.getByText(/default browser is set/)).toBeTruthy();
+    // The next open that works clears the message.
+    invoke.mockImplementation(async (cmd: string) => (cmd === "pull_open" ? null : allGood));
+    fireEvent.click(screen.getByRole("button", { name: /^Add search/ }));
+    await waitFor(() => expect(screen.queryByText(/Windows couldn't open the browser/)).toBeNull());
   });
 });

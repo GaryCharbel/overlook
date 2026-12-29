@@ -460,12 +460,13 @@ pub async fn tools_status(runner: State<'_, SharedRunner>) -> Result<ToolsReport
 /// github.com pull request links are opened (`core::pulls::is_pull_url`);
 /// the webview has no other way to open anything.
 #[tauri::command]
-pub fn pull_open(url: String, app: tauri::AppHandle) -> Result<(), CommandError> {
+pub async fn pull_open(url: String, app: tauri::AppHandle) -> Result<(), CommandError> {
     use tauri_plugin_opener::OpenerExt;
     if !is_pull_url(&url) {
         return Err(CommandError {
             title: "That isn't a GitHub pull request link, so Overlook didn't open it".into(),
-            action: "Press F5 to refresh the list, then try again.".into(),
+            action: "This is a bug in Overlook. Restart the app; if it keeps happening, report it."
+                .into(),
         });
     }
     app.opener()

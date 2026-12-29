@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::github::{CheckJson, GithubRepo, PR_LIMIT, PrSummary, Verdict, verdict};
+use super::github::{CheckJson, GithubRepo, PR_LIMIT, PrSummary, Verdict, valid_part, verdict};
 
 /// The fields asked of `gh pr list --json`.
 pub const PR_FIELDS: &str = "number,title,headRefName,baseRefName,author,isDraft,\
@@ -367,18 +367,11 @@ pub fn is_pull_url(url: &str) -> bool {
         return false;
     };
     let parts: Vec<&str> = rest.split('/').collect();
-    let part_ok = |s: &str| {
-        !s.is_empty()
-            && s != "."
-            && s != ".."
-            && s.chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    };
     matches!(
         parts.as_slice(),
         [owner, name, "pull", number]
-            if part_ok(owner)
-                && part_ok(name)
+            if valid_part(owner)
+                && valid_part(name)
                 && !number.is_empty()
                 && number.len() <= 12
                 && number.chars().all(|c| c.is_ascii_digit())
@@ -746,6 +739,8 @@ mod tests {
         assert!(is_pull_url(
             "https://github.com/octo-org/sample.repo/pull/123"
         ));
+        // Names GitHub allows, like an organisation's .github repository.
+        assert!(is_pull_url("https://github.com/octo-org/.github/pull/2"));
         // Every link the rules build passes.
         assert!(is_pull_url(&one("").url));
         for bad in [
@@ -764,6 +759,15 @@ mod tests {
             "https://github.com/../app/pull/7",
             "https://github.com/octo org/app/pull/7",
             "https://github.com/octo-org/app/pull/7\n",
+            "https://GitHub.com/octo-org/app/pull/7",
+            "https://github.com\\evil.example/octo-org/app/pull/7",
+            "https://github.com/octo-org/%2e%2e/pull/7",
+            "https://github.com/octo-org%2Fapp/pull/7",
+            "https://github.com/octo-org/app/pull/\u{ff17}",
+            "https://github.com/oct\u{043e}-org/app/pull/7",
+            "https://github.com/octo-org/app/pull/7 ",
+            "https://github.com/octo-org/app/pull/7\r",
+            "https://github.com/octo-org/app/pull/1234567890123",
             "file:///C:/Windows/System32/calc.exe",
             "javascript:alert(1)",
             "",

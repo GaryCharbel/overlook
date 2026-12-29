@@ -20,8 +20,13 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         // Used only from Rust by pull_open; no opener permission is granted
-        // to the webview.
-        .plugin(tauri_plugin_opener::init())
+        // to the webview, and its link-click script is off so the page can't
+        // even try to open links itself.
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .manage(runner)
         .setup(|app| {
             // %APPDATA%\dev.overlook.app\settings.json: Overlook's only file.
