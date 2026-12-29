@@ -1,7 +1,9 @@
 import { FolderGit2, FolderSearch, RefreshCw, Settings2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
+import { useRepoGithub } from "../../api/github";
 import { useRepoStatus } from "../../api/status";
+import { RepoGithubLine } from "./RepoGithubLine";
 import { RepoStatusLine } from "./RepoStatusLine";
 import { CoreError } from "../../api/core";
 import { useRepos, type RepoEntry } from "../../api/repos";
@@ -36,12 +38,18 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
     if (isFetching) return;
     setUserScan(true);
     void client.invalidateQueries({ queryKey: ["status"] });
+    void client.invalidateQueries({ queryKey: ["github"] });
     void refetch().finally(() => setUserScan(false));
   };
   const count = data?.repos.length ?? 0;
   const client = useQueryClient();
   const paths = useMemo(() => data?.repos.map((r) => r.path) ?? [], [data]);
   const status = useRepoStatus(paths);
+  const github = useRepoGithub(paths);
+  const githubByPath = useMemo(
+    () => new Map(github.data?.repos.map((r) => [r.path, r.github]) ?? []),
+    [github.data],
+  );
   const readings = useMemo(
     () => new Map(status.data?.repos.map((r) => [r.path, r.reading]) ?? []),
     [status.data],
@@ -110,8 +118,22 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
               {status.data
                 ? `Status checked at ${formatClock(status.data.checkedAt)}`
                 : `Scanned at ${formatClock(data.scannedAt)}`}
+              {github.data && ` · GitHub data from ${formatClock(github.data.fetchedAt)}`}
             </span>
           </div>
+
+          {github.error && (
+            <div className="notice notice-warning" role="alert">
+              <p className="tool-problem">
+                {github.data
+                  ? `Couldn't refresh GitHub data: ${github.error.message}. Showing data from ${formatClock(github.data.fetchedAt)}.`
+                  : `Couldn't read GitHub: ${github.error.message}.`}
+              </p>
+              <p className="tool-action">
+                {github.error instanceof CoreError ? github.error.action : "Press Scan again."}
+              </p>
+            </div>
+          )}
 
           {status.error && status.data && (
             <div className="notice notice-warning" role="alert">
@@ -196,6 +218,22 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
                               status.error instanceof CoreError
                                 ? status.error.action
                                 : "Press Scan again.",
+                          }
+                        : undefined)
+                    }
+                  />
+                  <RepoGithubLine
+                    github={
+                      githubByPath.get(r.path) ??
+                      (github.error && !github.data
+                        ? {
+                            state: "failed",
+                            title: github.error.message,
+                            action:
+                              github.error instanceof CoreError
+                                ? github.error.action
+                                : "Press Scan again.",
+                            offline: false,
                           }
                         : undefined)
                     }

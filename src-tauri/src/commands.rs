@@ -10,13 +10,15 @@ use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::core::discovery::RepoKind;
+use crate::core::github::{GithubRepo, PrSummary};
 use crate::core::status::{Head, Upstream};
 use crate::sources::discovery::scan_folders;
+use crate::sources::github::{GithubReading, read_github_all};
 use crate::sources::runner::Runner;
 use crate::sources::settings::{
     FolderState, Settings, SettingsError, SettingsStore, folder_states,
 };
-use crate::sources::status::{Reading, read_statuses_within};
+use crate::sources::status::{Checked, Reading, check_paths, read_statuses_within};
 use crate::sources::tools::{ToolsReport, check_tools};
 
 pub type SharedRunner = Arc<dyn Runner>;
@@ -339,6 +341,106 @@ pub async fn repos_status(
     })
     .await
     .map_err(|e| stopped("Reading repository status", e))?
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum GithubInfo {
+    /// No origin, or it isn't on github.com.
+    NotGithub,
+    Ok {
+        repo: GithubRepo,
+        prs: PrSummary,
+    },
+    Failed {
+        title: String,
+        action: String,
+        offline: bool,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoGithub {
+    pub path: String,
+    pub github: GithubInfo,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubResult {
+    pub repos: Vec<RepoGithub>,
+    /// Unix seconds.
+    pub fetched_at: u64,
+}
+
+/// One GitHub read at a time (each reads every repository).
+static GITHUB: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Open pull requests and failing checks for the given repositories, from
+/// the GitHub CLI. Same folder boundary as repos_status: paths outside the
+/// chosen folders are refused without running git or gh.
+#[tauri::command]
+pub async fn repos_github(
+    paths: Vec<String>,
+    store: State<'_, SharedSettings>,
+    runner: State<'_, SharedRunner>,
+) -> Result<GithubResult, CommandError> {
+    let store = Arc::clone(&store);
+    let runner = Arc::clone(&runner);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one_at_a_time = GITHUB.lock().unwrap_or_else(|e| e.into_inner());
+        let folders = store.load()?.folders;
+        let checked = check_paths(&folders, &paths);
+        let real: Vec<PathBuf> = checked
+            .iter()
+            .filter_map(|c| match c {
+                Checked::Allowed { real, .. } => Some(real.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut readings = read_github_all(runner.as_ref(), &real).into_iter();
+        let repos = checked
+            .into_iter()
+            .map(|c| match c {
+                Checked::Allowed { asked, .. } => RepoGithub {
+                    path: asked,
+                    github: match readings.next() {
+                        Some(GithubReading::Ok { repo, prs }) => GithubInfo::Ok { repo, prs },
+                        Some(GithubReading::NotGithub) => GithubInfo::NotGithub,
+                        Some(GithubReading::Failed {
+                            title,
+                            action,
+                            offline,
+                        }) => GithubInfo::Failed {
+                            title,
+                            action,
+                            offline,
+                        },
+                        None => GithubInfo::Failed {
+                            title: "This repository wasn't read".into(),
+                            action: "Press Scan again.".into(),
+                            offline: false,
+                        },
+                    },
+                },
+                Checked::Missing { asked } | Checked::Refused { asked } => RepoGithub {
+                    path: asked,
+                    github: GithubInfo::Failed {
+                        title: "This folder isn't there any more, or isn't in your folders".into(),
+                        action: "Press Scan again to update the list.".into(),
+                        offline: false,
+                    },
+                },
+            })
+            .collect();
+        Ok(GithubResult {
+            repos,
+            fetched_at: now_unix(),
+        })
+    })
+    .await
+    .map_err(|e| stopped("Reading GitHub", e))?
 }
 
 /// Checks git, gh and the gh sign-in. Runs off the UI thread.

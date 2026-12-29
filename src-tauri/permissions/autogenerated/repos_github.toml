@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-repos-github"
+description = "Enables the repos_github command without any pre-configured scope."
+commands.allow = ["repos_github"]
+
+[[permission]]
+identifier = "deny-repos-github"
+description = "Denies the repos_github command without any pre-configured scope."
+commands.deny = ["repos_github"]

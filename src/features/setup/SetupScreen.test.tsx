@@ -10,6 +10,7 @@ const invoke = vi.fn();
 const folders = vi.fn();
 const repos = vi.fn();
 const statuses = vi.fn();
+const githubFn = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: unknown) =>
     cmd.startsWith("folders_")
@@ -18,7 +19,9 @@ vi.mock("@tauri-apps/api/core", () => ({
         ? repos(cmd, args)
         : cmd === "repos_status"
           ? statuses(cmd, args)
-          : invoke(cmd, args),
+          : cmd === "repos_github"
+            ? githubFn(cmd, args)
+            : invoke(cmd, args),
 }));
 
 function renderApp(initialRoute: "setup" | "repos" = "setup") {
@@ -43,6 +46,8 @@ beforeEach(() => {
   invoke.mockReset();
   folders.mockReset();
   folders.mockResolvedValue([]);
+  githubFn.mockReset();
+  githubFn.mockResolvedValue({ repos: [], fetchedAt: 1 });
   statuses.mockReset();
   statuses.mockResolvedValue({ repos: [], checkedAt: 1 });
   repos.mockReset();
@@ -489,5 +494,75 @@ describe("Repository status on the cards", () => {
     expect(await screen.findByText(/Couldn't refresh the status/)).toBeTruthy();
     expect(screen.getByText(/isn't open in another program/)).toBeTruthy();
     expect(screen.getByText("Clean")).toBeTruthy();
+  });
+});
+
+describe("GitHub on the cards", () => {
+  const one = {
+    repos: [{ path: "C:\\Sample\\app", name: "app", kind: "main", folder: "C:\\Sample" }],
+    problems: [],
+    truncated: [],
+    folders: 1,
+    scannedAt: 1767000000,
+  };
+  const show = async (github: object) => {
+    repos.mockResolvedValue(one);
+    githubFn.mockResolvedValue({
+      repos: [{ path: "C:\\Sample\\app", github }],
+      fetchedAt: 1767000000,
+    });
+    renderApp("repos");
+    await screen.findByText(/GitHub data from/);
+  };
+
+  it("shows open pull requests and failing or running checks", async () => {
+    await show({
+      state: "ok",
+      repo: { owner: "octo-org", name: "app" },
+      prs: { open: 3, drafts: 1, failing: 1, running: 1 },
+    });
+    expect(githubFn).toHaveBeenCalledWith("repos_github", { paths: ["C:\\Sample\\app"] });
+    expect(screen.getByText("3 open PRs")).toBeTruthy();
+    expect(screen.getByText("1 failing")).toBeTruthy();
+    expect(screen.getByText("1 running")).toBeTruthy();
+  });
+
+  it("says when there's nothing open, or the repo isn't on GitHub", async () => {
+    await show({
+      state: "ok",
+      repo: { owner: "octo-org", name: "app" },
+      prs: { open: 0, drafts: 0, failing: 0, running: 0 },
+    });
+    expect(screen.getByText("No open PRs")).toBeTruthy();
+    cleanup();
+    await show({ state: "notGithub" });
+    expect(screen.getByText("Not on GitHub")).toBeTruthy();
+  });
+
+  it("offline is unknown, never zero", async () => {
+    await show({
+      state: "failed",
+      title: "Couldn't reach GitHub",
+      action: "Check your connection; Overlook tries again in a few minutes, or press Scan again.",
+      offline: true,
+    });
+    expect(screen.getByText("GitHub unreachable")).toBeTruthy();
+    expect(screen.queryByText("No open PRs")).toBeNull();
+  });
+
+  it("a failed refresh keeps the old data and says how old it is", async () => {
+    await show({
+      state: "ok",
+      repo: { owner: "octo-org", name: "app" },
+      prs: { open: 2, drafts: 0, failing: 0, running: 0 },
+    });
+    githubFn.mockRejectedValue({
+      title: "Reading GitHub stopped unexpectedly",
+      action: "Try again.",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Scan again" }));
+    expect(await screen.findByText(/Couldn't refresh GitHub data/)).toBeTruthy();
+    expect(screen.getByText(/Showing data from/)).toBeTruthy();
+    expect(screen.getByText("2 open PRs")).toBeTruthy();
   });
 });
