@@ -2,6 +2,7 @@ pub mod discovery;
 pub mod folders;
 pub mod github;
 pub mod policy;
+pub mod pulls;
 pub mod redact;
 pub mod status;
 pub mod text;
