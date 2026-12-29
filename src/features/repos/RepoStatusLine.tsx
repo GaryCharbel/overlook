@@ -1,10 +1,7 @@
 import { GitBranch } from "lucide-react";
 import type { StatusReading, StatusSummary } from "../../api/status";
-import { RichText, StatusChip, Tooltip } from "../../ui/components";
-
-function plural(n: number, one: string, many = `${one}s`) {
-  return `${n} ${n === 1 ? one : many}`;
-}
+import { RichText, StatusChip } from "../../ui/components";
+import { Hint, plural } from "../../ui/hint";
 
 function HeadLabel({ status }: { status: StatusSummary }) {
   const head = status.head;
@@ -19,19 +16,6 @@ function HeadLabel({ status }: { status: StatusSummary }) {
       <GitBranch aria-hidden size="1em" />
       <span>{text}</span>
     </p>
-  );
-}
-
-/** A tag or chip with a hover tooltip and the same words for screen readers.
- * Not focusable: a page of cards shouldn't add dozens of tab stops. */
-function Hint({ tip, children }: { tip: string; children: React.ReactNode }) {
-  return (
-    <Tooltip content={tip}>
-      <span className="chip-trigger">
-        {children}
-        <span className="visually-hidden">: {tip}</span>
-      </span>
-    </Tooltip>
   );
 }
 
@@ -63,7 +47,7 @@ function UpstreamTag({ status }: { status: StatusSummary }) {
   if (!up) {
     if (status.head.kind !== "branch") return null;
     return (
-      <Hint tip="This branch doesn't track a remote branch. Whether it exists on GitHub is shown on the Branches screen (coming next).">
+      <Hint tip="This branch doesn't track a remote branch. Whether it exists on GitHub will be shown on the Branches screen (milestone M3).">
         <span className="tag">No upstream</span>
       </Hint>
     );

@@ -4,4 +4,5 @@ pub mod github;
 pub mod policy;
 pub mod redact;
 pub mod status;
+pub mod text;
 pub mod tools;

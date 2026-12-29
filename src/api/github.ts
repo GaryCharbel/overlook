@@ -34,9 +34,10 @@ export function useRepoGithub(paths: string[]) {
     queryFn: () => call<GithubResult>("repos_github", { paths }),
     enabled: paths.length > 0,
     retry: false,
-    // On open, on F5 / Scan again, and every 5 minutes while the window is
-    // visible (React Query pauses the interval when the page is hidden, for
-    // example minimised; a visible window behind others keeps refreshing).
+    // On open, on F5 / Scan again, and every 5 minutes while the window has
+    // focus (decision 6): React Query follows window focus (see
+    // app/focus.ts), pauses the interval without it, and refreshes stale
+    // data when you come back to the window.
     staleTime: FIVE_MINUTES,
     refetchInterval: FIVE_MINUTES,
   });

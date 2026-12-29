@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::core::policy::Tool;
 use crate::core::status::{Status, parse_status};
+use crate::core::text::first_line;
 use crate::sources::runner::{RunError, Runner};
 
 /// How many `git status` processes may run at once.
@@ -29,20 +30,6 @@ fn failed(title: impl Into<String>, action: impl Into<String>) -> Reading {
         title: title.into(),
         action: action.into(),
     }
-}
-
-fn first_line(text: &str) -> String {
-    let line = text
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("");
-    let line = line.strip_prefix("fatal: ").unwrap_or(line);
-    let mut short: String = line.chars().take(140).collect();
-    if line.chars().count() > 140 {
-        short.push('…');
-    }
-    short
 }
 
 /// Reads one repository.
@@ -102,7 +89,7 @@ pub fn read_status(runner: &dyn Runner, repo: &Path) -> Reading {
             failed(
                 format!(
                     "Git couldn't read this repository: {}",
-                    first_line(&out.stderr)
+                    first_line(&out.stderr, 140)
                 ),
                 "Run `git status` in this folder to see what's wrong, then press Scan again.",
             )

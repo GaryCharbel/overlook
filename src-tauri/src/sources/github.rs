@@ -8,6 +8,7 @@ use crate::core::github::{
     GhProblem, GithubRepo, PR_LIMIT, PrSummary, classify_gh_error, parse_remote, summarize_prs,
 };
 use crate::core::policy::Tool;
+use crate::core::text::first_line;
 use crate::sources::pool;
 use crate::sources::runner::{RunError, Runner};
 
@@ -61,13 +62,7 @@ pub fn github_repo(runner: &dyn Runner, repo: &Path) -> Result<Option<GithubRepo
     if out.code == Some(2) || out.stderr.to_ascii_lowercase().contains("no such remote") {
         return Ok(None);
     }
-    let line = out
-        .stderr
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("");
-    Err(cant(line.chars().take(120).collect()))
+    Err(cant(first_line(&out.stderr, 120)))
 }
 
 pub fn read_github(runner: &dyn Runner, repo: &Path) -> GithubReading {

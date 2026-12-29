@@ -512,7 +512,12 @@ describe("GitHub on the cards", () => {
       fetchedAt: 1767000000,
     });
     renderApp("repos");
-    await screen.findByText(/GitHub data from/);
+    await screen.findByText(/Status checked at/);
+    // Wait until the GitHub line has loaded (no placeholder left).
+    await waitFor(() => {
+      expect(document.querySelector(".repo-github")).not.toBeNull();
+      expect(document.querySelector(".repo-github .skeleton")).toBeNull();
+    });
   };
 
   it("shows open pull requests and failing or running checks", async () => {
@@ -548,6 +553,9 @@ describe("GitHub on the cards", () => {
     });
     expect(screen.getByText("GitHub unreachable")).toBeTruthy();
     expect(screen.queryByText("No open PRs")).toBeNull();
+    // Every read failed: the header says so instead of a fresh-looking time.
+    expect(screen.getByText(/· GitHub unreachable/)).toBeTruthy();
+    expect(screen.queryByText(/GitHub data from/)).toBeNull();
   });
 
   it("a failed refresh keeps the old data and says how old it is", async () => {
@@ -574,5 +582,101 @@ describe("GitHub on the cards", () => {
     });
     expect(screen.getByText("100+ open PRs")).toBeTruthy();
     expect(screen.getByText("2 PRs: checks unknown")).toBeTruthy();
+  });
+
+  it("an offline refresh keeps the last counts, marked as old", async () => {
+    await show({
+      state: "ok",
+      repo: { owner: "octo-org", name: "app" },
+      prs: { open: 4, more: false, drafts: 0, failing: 1, running: 0, unknown: 0 },
+    });
+    githubFn.mockResolvedValue({
+      repos: [
+        {
+          path: "C:\\Sample\\app",
+          github: {
+            state: "failed",
+            title: "Couldn't reach GitHub",
+            action: "Check your connection.",
+            offline: true,
+          },
+        },
+      ],
+      fetchedAt: 1767003600,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Scan again" }));
+    expect(await screen.findByText(/Offline · from/)).toBeTruthy();
+    expect(screen.getByText("4 open PRs")).toBeTruthy();
+    expect(screen.getByText("1 PR failing")).toBeTruthy();
+  });
+
+  it("shows why GitHub couldn't be read, as text on the card", async () => {
+    await show({
+      state: "failed",
+      title: "GitHub doesn't show octo-org/app to your account",
+      action:
+        "It may be private to another account, renamed or deleted. Check the repository's origin remote.",
+      offline: false,
+    });
+    expect(screen.getByText("Can't read GitHub")).toBeTruthy();
+    expect(screen.getByText("GitHub doesn't show octo-org/app to your account")).toBeTruthy();
+    expect(screen.getByText(/Check the repository's origin remote/)).toBeTruthy();
+  });
+
+  it("keeps the last counts after visiting Setup, then going offline", async () => {
+    await show({
+      state: "ok",
+      repo: { owner: "octo-org", name: "app" },
+      prs: { open: 4, more: false, drafts: 0, failing: 0, running: 0, unknown: 0 },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Setup" }));
+    await screen.findByRole("heading", { name: "Setup", level: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Repositories" }));
+    await screen.findByText("4 open PRs");
+    githubFn.mockResolvedValue({
+      repos: [
+        {
+          path: "C:\\Sample\\app",
+          github: {
+            state: "failed",
+            title: "Couldn't reach GitHub",
+            action: "Check your connection.",
+            offline: true,
+          },
+        },
+      ],
+      fetchedAt: 1767003600,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Scan again" }));
+    expect(await screen.findByText(/Offline · from/)).toBeTruthy();
+    expect(screen.getByText("4 open PRs")).toBeTruthy();
+  });
+
+  it("a repo that isn't on GitHub doesn't make an offline header look fresh", async () => {
+    repos.mockResolvedValue({
+      ...one,
+      repos: [
+        ...one.repos,
+        { path: "C:\\Sample\\local", name: "local", kind: "main", folder: "C:\\Sample" },
+      ],
+    });
+    githubFn.mockResolvedValue({
+      repos: [
+        {
+          path: "C:\\Sample\\app",
+          github: {
+            state: "failed",
+            title: "Couldn't reach GitHub",
+            action: "Check your connection.",
+            offline: true,
+          },
+        },
+        { path: "C:\\Sample\\local", github: { state: "notGithub" } },
+      ],
+      fetchedAt: 1767000000,
+    });
+    renderApp("repos");
+    expect(await screen.findByText(/· GitHub unreachable/)).toBeTruthy();
+    expect(screen.queryByText(/GitHub data from/)).toBeNull();
   });
 });

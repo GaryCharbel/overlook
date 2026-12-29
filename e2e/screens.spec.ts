@@ -424,3 +424,52 @@ test("keyboard: F5 re-checks instead of reloading", async ({ page }) => {
   // Same page: a reload would have dropped the marker.
   expect(await page.evaluate(() => (window as unknown as { __marker?: number }).__marker)).toBe(1);
 });
+
+/** Tabs through the page and returns what got focus, checking each has a
+ * visible focus ring. */
+async function tabThrough(page: Page, presses: number) {
+  const reached: string[] = [];
+  for (let i = 0; i < presses; i++) {
+    await page.keyboard.press("Tab");
+    const info = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el || el === document.body) return null;
+      const style = getComputedStyle(el);
+      return {
+        name: el.getAttribute("aria-label") ?? el.textContent?.trim() ?? el.tagName,
+        ring: style.outlineStyle !== "none" && style.outlineWidth !== "0px",
+      };
+    });
+    if (info) {
+      expect(info.ring, `focus ring on ${info.name}`).toBe(true);
+      reached.push(info.name);
+    }
+  }
+  return reached;
+}
+
+test("keyboard: the Repositories screen", async ({ page }) => {
+  await open(
+    page,
+    { ok: ALL_GOOD },
+    {
+      screen: "repos",
+      repos: {
+        ...SAMPLE_REPOS,
+        problems: [{ path: "E:\\Locked", detail: "Access is denied. (os error 5)" }],
+      },
+    },
+  );
+  await expect(page.getByRole("heading", { name: "website" })).toBeVisible();
+  const reached = await tabThrough(page, 25);
+  for (const name of ["Repositories", "Setup", "Scan again"]) expect(reached).toContain(name);
+  expect(reached.some((n) => n.includes("couldn't be read"))).toBe(true);
+});
+
+test("keyboard: the Folders card", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD });
+  await expect(page.getByText("Missing")).toBeVisible();
+  const reached = await tabThrough(page, 30);
+  expect(reached).toContain("Add folder");
+  expect(reached.some((n) => n.startsWith("Remove "))).toBe(true);
+});
