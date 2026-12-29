@@ -49,7 +49,13 @@ export interface PullRequest {
   draft: boolean;
   /** ISO 8601. */
   updatedAt: string;
-  checks: { passed: number; failed: number; running: number; unknown: number; failedNames: string[] };
+  checks: {
+    passed: number;
+    failed: number;
+    running: number;
+    unknown: number;
+    failedNames: string[];
+  };
   /** Most pressing first. */
   blockers: Blocker[];
   unclear: Unclear[];
