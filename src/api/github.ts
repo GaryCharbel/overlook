@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { useWindowFocused } from "../app/focus";
 import { call } from "./core";
 
 export interface PrSummary {
@@ -30,15 +29,16 @@ export interface GithubResult {
 const FIVE_MINUTES = 5 * 60_000;
 
 export function useRepoGithub(paths: string[]) {
-  const focused = useWindowFocused();
   return useQuery({
     queryKey: ["github", ...paths],
     queryFn: () => call<GithubResult>("repos_github", { paths }),
     enabled: paths.length > 0,
     retry: false,
     // On open, on F5 / Scan again, and every 5 minutes while the window has
-    // focus (decision 6). Coming back to the window refreshes if older.
+    // focus (decision 6): React Query follows window focus (see
+    // app/focus.ts), pauses the interval without it, and refreshes stale
+    // data when you come back to the window.
     staleTime: FIVE_MINUTES,
-    refetchInterval: focused ? FIVE_MINUTES : false,
+    refetchInterval: FIVE_MINUTES,
   });
 }

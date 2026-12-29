@@ -1,7 +1,7 @@
 import { FolderGit2, FolderSearch, RefreshCw, Settings2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { useRepoGithub, type GithubInfo } from "../../api/github";
+import { useRepoGithub, type GithubInfo, type GithubResult } from "../../api/github";
 import { useRepoStatus } from "../../api/status";
 import { RepoGithubLine } from "./RepoGithubLine";
 import { RepoStatusLine } from "./RepoStatusLine";
@@ -52,21 +52,26 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
   // refresh shows those counts as old instead of losing them. Updated when
   // new data arrives (React's "store information from previous renders").
   type Good = { info: Extract<GithubInfo, { state: "ok" }>; at: number };
-  const [seenGithub, setSeenGithub] = useState(github.data);
+  // Starts empty, so data already cached when the screen mounts (after
+  // visiting Setup) is remembered too.
+  const [seenGithub, setSeenGithub] = useState<GithubResult | undefined>(undefined);
   const [lastGood, setLastGood] = useState(() => new Map<string, Good>());
   if (github.data && github.data !== seenGithub) {
     setSeenGithub(github.data);
-    const next = new Map(lastGood);
+    // Only repositories still in the list are kept.
+    const listed = new Set(github.data.repos.map((r) => r.path));
+    const next = new Map([...lastGood].filter(([path]) => listed.has(path)));
     for (const r of github.data.repos) {
       if (r.github.state === "ok") next.set(r.path, { info: r.github, at: github.data.fetchedAt });
     }
     setLastGood(next);
   }
-  const githubReadOk = github.data?.repos.some((r) => r.github.state !== "failed") ?? false;
+  // "Not on GitHub" is decided on this PC, so it says nothing about whether
+  // GitHub could be reached: only repositories on GitHub count here.
+  const onGithub = github.data?.repos.filter((r) => r.github.state !== "notGithub") ?? [];
+  const githubReadOk = onGithub.some((r) => r.github.state === "ok");
   const githubAllOffline =
-    !!github.data &&
-    github.data.repos.length > 0 &&
-    github.data.repos.every((r) => r.github.state === "failed" && r.github.offline);
+    onGithub.length > 0 && onGithub.every((r) => r.github.state === "failed" && r.github.offline);
   const githubByPath = useMemo(
     () => new Map(github.data?.repos.map((r) => [r.path, r.github]) ?? []),
     [github.data],

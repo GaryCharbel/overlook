@@ -622,4 +622,61 @@ describe("GitHub on the cards", () => {
     expect(screen.getByText("GitHub doesn't show octo-org/app to your account")).toBeTruthy();
     expect(screen.getByText(/Check the repository's origin remote/)).toBeTruthy();
   });
+
+  it("keeps the last counts after visiting Setup, then going offline", async () => {
+    await show({
+      state: "ok",
+      repo: { owner: "octo-org", name: "app" },
+      prs: { open: 4, more: false, drafts: 0, failing: 0, running: 0, unknown: 0 },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Setup" }));
+    await screen.findByRole("heading", { name: "Setup", level: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Repositories" }));
+    await screen.findByText("4 open PRs");
+    githubFn.mockResolvedValue({
+      repos: [
+        {
+          path: "C:\\Sample\\app",
+          github: {
+            state: "failed",
+            title: "Couldn't reach GitHub",
+            action: "Check your connection.",
+            offline: true,
+          },
+        },
+      ],
+      fetchedAt: 1767003600,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Scan again" }));
+    expect(await screen.findByText(/Offline · from/)).toBeTruthy();
+    expect(screen.getByText("4 open PRs")).toBeTruthy();
+  });
+
+  it("a repo that isn't on GitHub doesn't make an offline header look fresh", async () => {
+    repos.mockResolvedValue({
+      ...one,
+      repos: [
+        ...one.repos,
+        { path: "C:\\Sample\\local", name: "local", kind: "main", folder: "C:\\Sample" },
+      ],
+    });
+    githubFn.mockResolvedValue({
+      repos: [
+        {
+          path: "C:\\Sample\\app",
+          github: {
+            state: "failed",
+            title: "Couldn't reach GitHub",
+            action: "Check your connection.",
+            offline: true,
+          },
+        },
+        { path: "C:\\Sample\\local", github: { state: "notGithub" } },
+      ],
+      fetchedAt: 1767000000,
+    });
+    renderApp("repos");
+    expect(await screen.findByText(/· GitHub unreachable/)).toBeTruthy();
+    expect(screen.queryByText(/GitHub data from/)).toBeNull();
+  });
 });
