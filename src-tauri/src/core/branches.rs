@@ -8,6 +8,8 @@
 //! "GitHub" means the remote-tracking branch `origin/<name>` as of the last
 //! fetch. Anything that can't be told is None, never "merged" or "in sync".
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 /// The branches everything is compared with. `working` is where work is
@@ -137,13 +139,18 @@ pub enum Place {
 pub enum Merged {
     /// It is the working or main branch itself.
     Base,
+    /// Neither ahead nor behind the working branch (at the same commit as
+    /// it, or GitHub's copy of it): no commits of its own, such as a branch
+    /// just created.
+    NoCommitsOfItsOwn,
     /// Every commit is in the working branch.
     ByAncestry,
     /// Its pull request was merged with exactly this last commit (catches
     /// squash and rebase merges, which Git can't see).
     ByPullRequest { number: u64 },
-    /// Its pull request was merged, but it has commits made since.
-    PullRequestThenMore { number: u64 },
+    /// A pull request from this branch was merged, but the branch isn't at
+    /// that commit now (changed since, or this copy is out of date).
+    PullRequestDiffers { number: u64 },
     /// Has commits the working branch doesn't.
     No,
     /// Couldn't be told.
@@ -168,6 +175,8 @@ pub enum VsGithub {
     /// Exists on both but the local one doesn't track GitHub's (or tracks
     /// another branch): how they compare isn't known.
     NotTracking,
+    /// Git's answer couldn't be read.
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -190,6 +199,9 @@ pub struct Branch {
     pub current: bool,
     /// Checked out in another worktree: its folder.
     pub worktree: Option<String>,
+    /// That worktree's folder no longer exists (deleted by hand; Git still
+    /// lists it until `git worktree prune`). Set by the reader.
+    pub worktree_missing: bool,
     pub merged: Merged,
     /// Every commit has reached main. None when working = main, for the
     /// bases themselves, or when unknown.
@@ -207,6 +219,9 @@ pub struct BranchList {
     pub branches: Vec<Branch>,
     /// Lines Git printed that couldn't be read (never silently dropped).
     pub unparsed: u32,
+    /// Any `origin` branch is known. False: no origin remote, or never
+    /// fetched, so "only on this PC" says nothing about GitHub.
+    pub github_known: bool,
 }
 
 struct Raw<'a> {
@@ -256,7 +271,7 @@ pub fn same_folder(a: &str, b: &str) -> bool {
         p.trim()
             .trim_end_matches(['/', '\\'])
             .replace('\\', "/")
-            .to_ascii_lowercase()
+            .to_lowercase()
     };
     !a.trim().is_empty() && norm(a) == norm(b)
 }
@@ -307,55 +322,70 @@ pub fn read_branches(
         }
     }
 
-    let mut names: Vec<&String> = local.iter().map(|(n, _)| n).collect();
-    for (n, _) in &github {
-        if !names.contains(&n) {
-            names.push(n);
-        }
-    }
+    let github_known = !github.is_empty();
+    let local_by: HashMap<&str, &Raw> = local.iter().map(|(n, r)| (n.as_str(), r)).collect();
+    let github_by: HashMap<&str, &Raw> = github.iter().map(|(n, r)| (n.as_str(), r)).collect();
+    let mut names: Vec<&str> = local.iter().map(|(n, _)| n.as_str()).collect();
+    names.extend(
+        github
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .filter(|n| !local_by.contains_key(n)),
+    );
 
     let mut branches: Vec<Branch> = names
         .into_iter()
         .map(|name| {
-            let l = local.iter().find(|(n, _)| n == name).map(|(_, r)| r);
-            let g = github.iter().find(|(n, _)| n == name).map(|(_, r)| r);
+            let l = local_by.get(name).copied();
+            let g = github_by.get(name).copied();
             let place = match (l, g) {
                 (Some(_), Some(_)) => Place::Both,
                 (Some(_), None) => Place::Local,
                 _ => Place::Github,
             };
-            // The copy whose commits count: this PC's when there is one
-            // (that's where unpushed work is), otherwise GitHub's.
+            // Shown details come from this PC's copy when there is one (that
+            // is where unpushed work is), otherwise GitHub's.
             let tip = l.or(g).expect("a name comes from local or github");
+            let tracks_origin = |r: &Raw| r.upstream == format!("refs/remotes/origin/{name}");
             let vs_github = l.map(|l| {
-                if l.upstream == format!("refs/remotes/origin/{name}") || l.track.trim() == "gone" {
-                    parse_track(l.track).unwrap_or(VsGithub::NotTracking)
+                if tracks_origin(l) {
+                    parse_track(l.track).unwrap_or(VsGithub::Unknown)
                 } else {
                     VsGithub::NotTracking
                 }
             });
-            let is_base = *name == bases.working_name || *name == bases.main_name;
+            let is_base = name == bases.working_name || name == bases.main_name;
             let merged = if is_base {
                 Merged::Base
             } else {
-                let pr = merged_prs.iter().find(|p| p.head == *name);
-                match (tip.vs_working, pr) {
-                    (Some(ab), _) if ab.ahead == 0 => Merged::ByAncestry,
-                    (_, Some(p)) if p.head_oid.eq_ignore_ascii_case(tip.oid) => {
-                        Merged::ByPullRequest { number: p.number }
-                    }
-                    (_, Some(p)) => Merged::PullRequestThenMore { number: p.number },
-                    (Some(_), None) => Merged::No,
+                // Each copy is judged on its own: merged only if both are.
+                let lm = l.map(|r| copy_merged(r, name, merged_prs));
+                let gm = g.map(|r| copy_merged(r, name, merged_prs));
+                match (lm, gm) {
+                    (Some(m), None) | (None, Some(m)) => m,
+                    (Some(lm), Some(gm)) => combine(lm, gm),
                     (None, None) => Merged::Unknown,
                 }
             };
-            let reached_main = if is_base || bases.same() {
+            // A pull request merge (squash or rebase) puts new commits on the
+            // working branch, so the branch's own commits never reach main:
+            // whether its work did can't be told from Git.
+            let by_pull_request = [l, g].into_iter().flatten().any(|r| {
+                matches!(
+                    copy_merged(r, name, merged_prs),
+                    Merged::ByPullRequest { .. } | Merged::PullRequestDiffers { .. }
+                )
+            });
+            let reached_main = if is_base || bases.same() || by_pull_request {
                 None
             } else {
-                match (&merged, tip.vs_main) {
-                    (Merged::ByPullRequest { .. }, _) => None,
-                    (_, Some(ab)) => Some(ab.ahead == 0),
-                    (_, None) => None,
+                // Every copy's commits must be on main.
+                let copies: Vec<Option<AheadBehind>> =
+                    [l, g].into_iter().flatten().map(|r| r.vs_main).collect();
+                if copies.iter().any(|c| c.is_none()) {
+                    None
+                } else {
+                    Some(copies.iter().flatten().all(|ab| ab.ahead == 0))
                 }
             };
             let worktree = l
@@ -364,11 +394,12 @@ pub fn read_branches(
                 .map(str::to_string);
             let current = l.is_some_and(|l| same_folder(l.worktree, this_folder));
             Branch {
-                name: name.clone(),
+                name: name.to_string(),
                 place,
                 vs_github,
                 current,
                 worktree,
+                worktree_missing: false,
                 merged,
                 reached_main,
                 vs_working: if is_base { None } else { tip.vs_working },
@@ -390,6 +421,61 @@ pub fn read_branches(
         bases: bases.clone(),
         branches,
         unparsed,
+        github_known,
+    }
+}
+
+/// How one copy (this PC's or GitHub's) stands against the working branch.
+fn copy_merged(r: &Raw, name: &str, merged_prs: &[MergedPr]) -> Merged {
+    match r.vs_working {
+        Some(ab) if ab.ahead == 0 && ab.behind == 0 => return Merged::NoCommitsOfItsOwn,
+        Some(ab) if ab.ahead == 0 => return Merged::ByAncestry,
+        _ => {}
+    }
+    // A pull request merged at exactly this commit first; else the merged
+    // pull request from a branch of this name with the highest number.
+    let same_name = || merged_prs.iter().filter(|p| p.head == name);
+    if let Some(p) = same_name().find(|p| p.head_oid.eq_ignore_ascii_case(r.oid)) {
+        return Merged::ByPullRequest { number: p.number };
+    }
+    if let Some(p) = same_name().max_by_key(|p| p.number) {
+        return Merged::PullRequestDiffers { number: p.number };
+    }
+    if r.vs_working.is_some() {
+        Merged::No
+    } else {
+        Merged::Unknown
+    }
+}
+
+fn is_merged(m: &Merged) -> bool {
+    matches!(
+        m,
+        Merged::ByAncestry | Merged::ByPullRequest { .. } | Merged::NoCommitsOfItsOwn
+    )
+}
+
+/// Both copies exist: merged only if both are; a copy with work the working
+/// branch lacks wins; otherwise what couldn't be told.
+fn combine(local: Merged, github: Merged) -> Merged {
+    if is_merged(&local) && is_merged(&github) {
+        return local;
+    }
+    for m in [&local, &github] {
+        if *m == Merged::No {
+            return Merged::No;
+        }
+    }
+    for m in [&local, &github] {
+        if *m == Merged::Unknown {
+            return Merged::Unknown;
+        }
+    }
+    // One copy merged, the other differs from its merged pull request.
+    if let Merged::PullRequestDiffers { .. } = local {
+        local
+    } else {
+        github
     }
 }
 
@@ -583,6 +669,7 @@ mod tests {
         );
         assert_eq!(a.last_commit.at, Some(500));
 
+        assert!(list.github_known);
         let b = get("fix/b");
         assert_eq!(b.place, Place::Local);
         assert_eq!(b.vs_github, Some(VsGithub::NotTracking));
@@ -613,7 +700,7 @@ mod tests {
             line(
                 "refs/heads/feat/squashed",
                 "aaa111",
-                "",
+                "refs/remotes/origin/feat/squashed",
                 "gone",
                 "10",
                 "",
@@ -663,7 +750,7 @@ mod tests {
         assert_eq!(get("feat/squashed").vs_github, Some(VsGithub::Gone));
         assert_eq!(
             get("feat/more-after").merged,
-            Merged::PullRequestThenMore { number: 13 }
+            Merged::PullRequestDiffers { number: 13 }
         );
         assert_eq!(get("feat/open").merged, Merged::No);
         // Working = main: "reached main" isn't asked separately.
@@ -704,7 +791,7 @@ mod tests {
         let w = &list.branches[0];
         assert_eq!(w.merged, Merged::Unknown);
         assert_eq!((w.reached_main, w.vs_working), (None, None));
-        assert_eq!(w.vs_github, Some(VsGithub::NotTracking));
+        assert_eq!(w.vs_github, Some(VsGithub::Unknown));
         assert_eq!(w.last_commit.at, None);
     }
 
@@ -722,6 +809,265 @@ mod tests {
         );
         let list = read_branches(&out, &dev_bases(), &[], HERE);
         assert_eq!(list.branches[0].vs_github, Some(VsGithub::NotTracking));
+    }
+
+    /// Review finding on PR #40: a merged local copy hid commits on GitHub.
+    #[test]
+    fn merged_only_when_both_copies_are() {
+        let out = [
+            // Local copy merged, GitHub's has a commit develop lacks.
+            line(
+                "refs/heads/feature/x",
+                "x1",
+                "refs/remotes/origin/feature/x",
+                "behind 1",
+                "5",
+                "",
+                "0 3",
+                Some("0 1"),
+            ),
+            line(
+                "refs/remotes/origin/feature/x",
+                "x2",
+                "",
+                "",
+                "6",
+                "",
+                "1 3",
+                Some("1 1"),
+            ),
+            // Both copies merged.
+            line(
+                "refs/heads/feature/y",
+                "y1",
+                "refs/remotes/origin/feature/y",
+                "",
+                "4",
+                "",
+                "0 2",
+                Some("0 0"),
+            ),
+            line(
+                "refs/remotes/origin/feature/y",
+                "y1",
+                "",
+                "",
+                "4",
+                "",
+                "0 2",
+                Some("0 0"),
+            ),
+            // Local copy squash-merged by PR, GitHub's moved on since.
+            line(
+                "refs/heads/feature/z",
+                "z1",
+                "refs/remotes/origin/feature/z",
+                "behind 1",
+                "3",
+                "",
+                "2 2",
+                Some("2 0"),
+            ),
+            line(
+                "refs/remotes/origin/feature/z",
+                "z2",
+                "",
+                "",
+                "7",
+                "",
+                "3 2",
+                Some("3 0"),
+            ),
+            // Just created from develop: no commits of its own.
+            line(
+                "refs/heads/feature/new",
+                "d1",
+                "",
+                "",
+                "8",
+                "",
+                "0 0",
+                Some("4 0"),
+            ),
+            // Unrelated history: full counts both ways.
+            line(
+                "refs/heads/orphan",
+                "o1",
+                "",
+                "",
+                "1",
+                "",
+                "1 5",
+                Some("1 2"),
+            ),
+        ]
+        .join("\n");
+        let prs = [
+            MergedPr {
+                number: 3,
+                head: "feature/z".into(),
+                head_oid: "old".into(),
+            },
+            MergedPr {
+                number: 9,
+                head: "feature/z".into(),
+                head_oid: "z1".into(),
+            },
+        ];
+        let list = read_branches(&out, &dev_bases(), &prs, HERE);
+        let get = |n: &str| list.branches.iter().find(|b| b.name == n).unwrap();
+        assert_eq!(get("feature/x").merged, Merged::No);
+        assert_eq!(get("feature/x").reached_main, Some(false));
+        assert_eq!(get("feature/y").merged, Merged::ByAncestry);
+        assert_eq!(get("feature/y").reached_main, Some(true));
+        // The local tip was merged by #9; GitHub's copy moved on since, so
+        // the branch differs from #9 (not the older #3).
+        assert_eq!(
+            get("feature/z").merged,
+            Merged::PullRequestDiffers { number: 9 }
+        );
+        // Review finding on PR #40: merged by a pull request, so whether it
+        // reached main can't be told (not "no").
+        assert_eq!(get("feature/z").reached_main, None);
+        assert_eq!(get("feature/new").merged, Merged::NoCommitsOfItsOwn);
+        assert_eq!(get("orphan").merged, Merged::No);
+    }
+
+    #[test]
+    fn a_reused_branch_name_matches_the_pull_request_at_its_tip() {
+        let bases = choose_bases(&["main"], &["main"], None).unwrap();
+        let out = line("refs/heads/fix/ci", "w1", "", "", "1", "", "2 4", None);
+        let prs = [
+            MergedPr {
+                number: 9,
+                head: "fix/ci".into(),
+                head_oid: "w1".into(),
+            },
+            MergedPr {
+                number: 3,
+                head: "fix/ci".into(),
+                head_oid: "old".into(),
+            },
+        ];
+        let list = read_branches(&out, &bases, &prs, HERE);
+        assert_eq!(list.branches[0].merged, Merged::ByPullRequest { number: 9 });
+        // New work on a reused name: not merged; the screen says #9 was
+        // merged and the branch differs from it.
+        let out = line("refs/heads/fix/ci", "new", "", "", "1", "", "1 4", None);
+        let list = read_branches(&out, &bases, &prs, HERE);
+        assert_eq!(
+            list.branches[0].merged,
+            Merged::PullRequestDiffers { number: 9 }
+        );
+    }
+
+    #[test]
+    fn squash_merged_into_develop_doesnt_say_not_on_main() {
+        let out = line(
+            "refs/heads/feat/s",
+            "s1",
+            "",
+            "",
+            "1",
+            "",
+            "2 3",
+            Some("2 0"),
+        );
+        let prs = [MergedPr {
+            number: 5,
+            head: "feat/s".into(),
+            head_oid: "s1".into(),
+        }];
+        let list = read_branches(&out, &dev_bases(), &prs, HERE);
+        assert_eq!(list.branches[0].merged, Merged::ByPullRequest { number: 5 });
+        assert_eq!(list.branches[0].reached_main, None);
+    }
+
+    #[test]
+    fn combining_copies() {
+        let pr = |n| Merged::ByPullRequest { number: n };
+        assert_eq!(combine(pr(1), Merged::ByAncestry), pr(1));
+        assert_eq!(combine(pr(1), Merged::No), Merged::No);
+        assert_eq!(combine(Merged::Unknown, pr(1)), Merged::Unknown);
+        assert_eq!(
+            combine(pr(1), Merged::PullRequestDiffers { number: 1 }),
+            Merged::PullRequestDiffers { number: 1 }
+        );
+    }
+
+    #[test]
+    fn gone_only_counts_for_its_own_github_branch() {
+        // Tracked another branch that is gone; origin/<name> may still exist.
+        let out = [
+            line(
+                "refs/heads/feat/a",
+                "a1",
+                "refs/remotes/origin/other",
+                "gone",
+                "2",
+                "",
+                "1 0",
+                Some("1 0"),
+            ),
+            line(
+                "refs/remotes/origin/feat/a",
+                "a1",
+                "",
+                "",
+                "2",
+                "",
+                "1 0",
+                Some("1 0"),
+            ),
+        ]
+        .join("\n");
+        let list = read_branches(&out, &dev_bases(), &[], HERE);
+        assert_eq!(list.branches[0].vs_github, Some(VsGithub::NotTracking));
+    }
+
+    #[test]
+    fn no_github_branches_known() {
+        let bases = choose_bases(&["main"], &[], None).unwrap();
+        let out = line("refs/heads/topic", "t1", "", "", "1", "", "1 0", None);
+        let list = read_branches(&out, &bases, &[], HERE);
+        assert!(!list.github_known);
+    }
+
+    #[test]
+    fn a_local_base_with_unpushed_commits_is_still_the_base() {
+        let out = [
+            line(
+                "refs/heads/develop",
+                "d2",
+                "refs/remotes/origin/develop",
+                "ahead 1",
+                "9",
+                HERE,
+                "1 0",
+                Some("5 0"),
+            ),
+            line(
+                "refs/remotes/origin/develop",
+                "d1",
+                "",
+                "",
+                "8",
+                "",
+                "0 0",
+                Some("4 0"),
+            ),
+        ]
+        .join("\n");
+        let list = read_branches(&out, &dev_bases(), &[], HERE);
+        let d = &list.branches[0];
+        assert_eq!(d.merged, Merged::Base);
+        assert_eq!(
+            d.vs_github,
+            Some(VsGithub::Tracking {
+                ahead: 1,
+                behind: 0
+            })
+        );
     }
 
     #[test]
