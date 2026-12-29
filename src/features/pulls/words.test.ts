@@ -43,6 +43,12 @@ describe("plain words", () => {
     }
     expect(blockerReason({ kind: "conflicts" }, failing).text).toBe("Conflicts with main");
     expect(blockerReason({ kind: "behindBase" }, failing).text).toBe("Behind main");
+    // Every known name stays in the row; the tooltip says what to do.
+    const three = pr({
+      checks: { passed: 0, failed: 3, running: 0, unknown: 0, failedNames: ["a", "b", "c"] },
+    });
+    expect(blockerReason({ kind: "checksFailing" }, three).text).toBe("Failing: a, b, c");
+    expect(blockerReason({ kind: "checksFailing" }, three).tip).toMatch(/^Failed: a, b, c\./);
     expect(blockerReason({ kind: "checksFailing" }, failing).text).toBe("7 failing: lint, e2e…");
     expect(blockerReason({ kind: "blockedByRules" }, failing).tip).toMatch(/required check/);
   });

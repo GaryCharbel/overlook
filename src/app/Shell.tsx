@@ -118,7 +118,7 @@ export function Shell({
           <ul className="nav-list">
             {NAV.map((item) => (
               <li key={item.route}>
-                <Tooltip content={item.shortcut}>
+                <Tooltip content={`${item.label} (${item.shortcut})`}>
                   <button
                     type="button"
                     className="nav-item"
@@ -138,7 +138,7 @@ export function Shell({
           <button
             type="button"
             className="nav-item sidebar-toggle"
-            aria-label={folded ? "Expand sidebar" : "Collapse sidebar"}
+            aria-label="Collapse sidebar"
             aria-pressed={folded}
             onClick={toggleFolded}
           >

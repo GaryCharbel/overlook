@@ -447,7 +447,7 @@ test("sidebar: folds to an icon rail and remembers it", async ({ page }) => {
   await page.screenshot(shot("repos-sidebar-folded"));
   await page.reload();
   await expect(page.locator(".app")).toHaveAttribute("data-sidebar", "rail");
-  await page.getByRole("button", { name: "Expand sidebar" }).click();
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
   await expect(page.locator(".app")).toHaveAttribute("data-sidebar", "open");
 });
 

@@ -4,7 +4,7 @@ import { Fragment, useMemo, useState } from "react";
 import { useGithubLastGood, useRepoGithub } from "../../api/github";
 import { useRepoStatus } from "../../api/status";
 import { githubNote, RepoGithubLine } from "./RepoGithubLine";
-import { ChangesCell, headText, UpstreamCell } from "./RepoStatusLine";
+import { ChangesCell, Dash, headText, UpstreamCell } from "./RepoStatusLine";
 import { CoreError } from "../../api/core";
 import { useRepos, type RepoEntry } from "../../api/repos";
 import {
@@ -64,6 +64,13 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
     () => new Map(github.data?.repos.map((r) => [r.path, r.github]) ?? []),
     [github.data],
   );
+  // Folder names shared by more than one repository: those rows show their
+  // path, so they can be told apart.
+  const sharedNames = useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const r of data?.repos ?? []) seen.set(r.name, (seen.get(r.name) ?? 0) + 1);
+    return new Set([...seen].filter(([, n]) => n > 1).map(([name]) => name));
+  }, [data]);
   const readings = useMemo(
     () => new Map(status.data?.repos.map((r) => [r.path, r.reading]) ?? []),
     [status.data],
@@ -260,6 +267,11 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
                             <Hint tip={r.path}>
                               <span>{r.name}</span>
                             </Hint>
+                            {sharedNames.has(r.name) && (
+                              <span className="repo-path" aria-hidden>
+                                {r.path}
+                              </span>
+                            )}
                             {r.kind !== "main" && (
                               <Tooltip content={KIND_LABEL[r.kind].help}>
                                 <span className="tag repo-kind" tabIndex={0}>
@@ -272,7 +284,7 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
                             {reading?.state === "ok" ? (
                               headText(reading.status)
                             ) : reading ? (
-                              <Mark quiet label="—" />
+                              <Dash />
                             ) : (
                               <span className="skeleton skeleton-chip" aria-hidden />
                             )}
@@ -290,8 +302,8 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
                         {notes.length > 0 && (
                           <tr className="row-note">
                             <td colSpan={5}>
-                              {notes.map((n) => (
-                                <p key={n.title} className="row-note-line">
+                              {notes.map((n, i) => (
+                                <p key={i} className="row-note-line">
                                   <Mark status="warning" label={n.title} />{" "}
                                   <RichText text={n.action} />
                                 </p>

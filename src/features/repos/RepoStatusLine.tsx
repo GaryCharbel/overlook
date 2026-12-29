@@ -50,11 +50,11 @@ export function ChangesCell({ reading }: { reading: StatusReading | undefined })
 /** Where the branch stands against its upstream. */
 export function UpstreamCell({ reading }: { reading: StatusReading | undefined }) {
   if (!reading) return <span className="skeleton skeleton-chip" aria-hidden />;
-  if (reading.state === "failed") return <Mark quiet label="—" />;
+  if (reading.state === "failed") return <Dash />;
   const status = reading.status;
   const up = status.upstream;
   if (!up) {
-    if (status.head.kind !== "branch") return <Mark quiet label="—" />;
+    if (status.head.kind !== "branch") return <Dash />;
     return (
       <Hint tip="This branch doesn't track a remote branch. Whether it exists on GitHub will be shown on the Branches screen (milestone M3).">
         <Mark quiet label="No upstream" />
@@ -98,5 +98,15 @@ export function UpstreamCell({ reading }: { reading: StatusReading | undefined }
         {up.behind > 0 && `↓${up.behind}`}
       </span>
     </Hint>
+  );
+}
+
+/** Nothing to say: a dash on screen, a word for screen readers. */
+export function Dash() {
+  return (
+    <span className="mark mark-quiet">
+      <span aria-hidden>—</span>
+      <span className="visually-hidden">unknown</span>
+    </span>
   );
 }

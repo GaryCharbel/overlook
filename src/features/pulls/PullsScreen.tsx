@@ -277,7 +277,7 @@ export function PullsScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
                     <tr>
                       <th scope="col">Pull request</th>
                       <th scope="col">What&apos;s in the way</th>
-                      <th scope="col">Author · updated</th>
+                      <th scope="col">Author</th>
                     </tr>
                   </thead>
                   <tbody>

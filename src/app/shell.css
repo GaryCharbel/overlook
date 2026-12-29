@@ -81,8 +81,14 @@
 }
 /* Current screen: a tinted fill and an amber icon (no side bar). */
 .nav-item[aria-current="page"] {
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
   color: var(--text);
+  font-weight: 800;
+  outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: -1px;
+}
+:root[data-theme="light"] .nav-item[aria-current="page"] {
+  background: color-mix(in srgb, var(--accent) 30%, var(--surface));
 }
 .nav-item[aria-current="page"] svg {
   color: var(--accent);
@@ -139,13 +145,17 @@
   padding: var(--space-4) var(--space-5);
 }
 
-/* Folded by the user, or forced by a narrow window or large text (container
-   query lengths in rem follow the root font size): an icon rail. */
+/* Folded by the user: an icon rail. A narrow window or large text forces
+   the rail too (the container query below, on #root: rem lengths follow
+   the root font size), and then the fold button is hidden. */
 .app[data-sidebar="rail"] {
   grid-template-columns: var(--sidebar-rail) minmax(0, 1fr);
 }
 
 @container (max-width: 62rem) {
+  .sidebar-toggle {
+    display: none;
+  }
   .app {
     grid-template-columns: var(--sidebar-rail) minmax(0, 1fr);
   }

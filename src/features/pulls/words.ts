@@ -30,8 +30,8 @@ export function blockerReason(b: Blocker, pr: PullRequest): Reason {
       const names = pr.checks.failedNames;
       // Names are capped and repeats dropped, so the count says how many
       // failed whenever it's more than the names shown.
-      // Two names in the row; every name Overlook has in the tooltip.
-      const shown = names.slice(0, 2);
+      // Every name Overlook has (at most 5) stays readable in the row.
+      const shown = names;
       return {
         text:
           names.length === 0

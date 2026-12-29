@@ -327,6 +327,23 @@ describe("Repositories screen", () => {
     expect(screen.getByText(/in 1 folder/)).toBeTruthy();
   });
 
+  it("shows the path when two repositories share a folder name", async () => {
+    repos.mockResolvedValue(
+      sample({
+        repos: [
+          { path: "C:\\Sample\\app", name: "app", kind: "main", folder: "C:\\Sample" },
+          { path: "D:\\Work\\app", name: "app", kind: "main", folder: "D:\\Work" },
+          { path: "C:\\Sample\\site", name: "site", kind: "main", folder: "C:\\Sample" },
+        ],
+      }),
+    );
+    renderApp("repos");
+    expect(await screen.findByText("D:\\Work\\app")).toBeTruthy();
+    expect(screen.getAllByText("C:\\Sample\\app").length).toBeGreaterThan(0);
+    // A unique name keeps its path in the tooltip only.
+    expect(document.querySelectorAll(".repo-path")).toHaveLength(2);
+  });
+
   it("with no folders, leads to Setup", async () => {
     renderApp("repos");
     fireEvent.click(await screen.findByRole("button", { name: "Add a folder in Setup" }));

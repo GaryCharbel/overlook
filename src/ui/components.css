@@ -284,6 +284,9 @@
   font-size: var(--text-xs);
   font-weight: 700;
 }
+.tag-quiet {
+  color: var(--text-muted);
+}
 .figure {
   font-family: var(--font-display);
   font-size: var(--text-2xl);
@@ -404,17 +407,6 @@
 .row-note .mark {
   white-space: normal;
 }
-/* A heading row that starts a group inside one table. */
-.data-table .group-row > th {
-  background: var(--surface);
-  color: var(--text);
-  font-size: var(--text-md);
-  font-weight: 800;
-  text-transform: none;
-  letter-spacing: 0;
-  padding-top: var(--space-3);
-}
-
 /* Narrow or large text: each row becomes a small block so nothing is
    squeezed or cut. */
 @container (max-width: 46rem) {
