@@ -8,14 +8,19 @@ import type { ToolsReport } from "../../api/tools";
 // tools_status answers come from `invoke`; the folder commands from `folders`.
 const invoke = vi.fn();
 const folders = vi.fn();
+const repos = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: unknown) =>
-    cmd.startsWith("folders_") ? folders(cmd, args) : invoke(cmd, args),
+    cmd.startsWith("folders_")
+      ? folders(cmd, args)
+      : cmd === "repos_discover"
+        ? repos(cmd, args)
+        : invoke(cmd, args),
 }));
 
-function renderApp() {
+function renderApp(initialRoute: "setup" | "repos" = "setup") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<App client={client} />);
+  return render(<App client={client} initialRoute={initialRoute} />);
 }
 
 // jsdom has no ResizeObserver; Radix tooltips use it when a trigger gets focus.
@@ -35,6 +40,8 @@ beforeEach(() => {
   invoke.mockReset();
   folders.mockReset();
   folders.mockResolvedValue([]);
+  repos.mockReset();
+  repos.mockResolvedValue({ repos: [], problems: [], truncated: [], folders: 0, scannedAt: 1 });
   localStorage.clear();
   delete document.documentElement.dataset.theme;
 });
@@ -278,5 +285,87 @@ describe("Folders card", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove D:\\code" }));
     expect(await screen.findByText("No folders yet")).toBeTruthy();
     await waitFor(() => expect(document.activeElement?.textContent).toBe("Add folder"));
+  });
+});
+
+describe("Repositories screen", () => {
+  const sample = (over = {}) => ({
+    repos: [
+      { path: "C:\\Sample\\app", name: "app", kind: "main", folder: "C:\\Sample" },
+      {
+        path: "C:\\Sample\\app-feature",
+        name: "app-feature",
+        kind: "worktree",
+        folder: "C:\\Sample",
+      },
+    ],
+    problems: [],
+    truncated: [],
+    folders: 1,
+    scannedAt: 1767000000,
+    ...over,
+  });
+
+  it("is the first screen and lists what was found", async () => {
+    repos.mockResolvedValue(sample());
+    render(<App client={new QueryClient({ defaultOptions: { queries: { retry: false } } })} />);
+    expect(await screen.findByRole("heading", { name: "Repositories", level: 1 })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "app" })).toBeTruthy();
+    expect(screen.getByText("Worktree")).toBeTruthy();
+    expect(screen.getByText("2")).toBeTruthy();
+    expect(screen.getByText(/in 1 folder/)).toBeTruthy();
+  });
+
+  it("with no folders, leads to Setup", async () => {
+    renderApp("repos");
+    fireEvent.click(await screen.findByRole("button", { name: "Add a folder in Setup" }));
+    const title = await screen.findByRole("heading", { name: "Setup", level: 1 });
+    // The button that was pressed is gone: focus lands on the new title.
+    await waitFor(() => expect(document.activeElement).toBe(title));
+  });
+
+  it("says when nothing was found in the folders", async () => {
+    repos.mockResolvedValue(sample({ repos: [] }));
+    renderApp("repos");
+    expect(await screen.findByText("No repositories found in your folders")).toBeTruthy();
+  });
+
+  it("shows places it couldn't read instead of hiding them", async () => {
+    repos.mockResolvedValue(
+      sample({
+        problems: [{ path: "E:\\Locked", detail: "Access is denied. (os error 5)" }],
+        truncated: ["E:\\Huge"],
+      }),
+    );
+    renderApp("repos");
+    expect(await screen.findByText(/1 place couldn't be read/)).toBeTruthy();
+    expect(screen.getByText(/scan stopped early there/)).toBeTruthy();
+    expect(screen.getByText("E:\\Huge")).toBeTruthy();
+  });
+
+  it("shows the core's error with a retry", async () => {
+    repos.mockRejectedValue({
+      title: "Overlook couldn't open its settings file (Access is denied.)",
+      action: "Check that the file isn't open in another program or blocked, then press Try again.",
+    });
+    renderApp("repos");
+    expect(await screen.findByText(/couldn't open its settings file/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("scans again after a folder is removed", async () => {
+    repos.mockResolvedValue(sample());
+    folders.mockImplementation(async (cmd: string) =>
+      cmd === "folders_remove" ? [] : [{ path: "C:\\Sample", state: "ok" }],
+    );
+    renderApp("repos");
+    expect(await screen.findByRole("heading", { name: "app" })).toBeTruthy();
+    expect(repos).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Setup" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove C:\\Sample" }));
+    await screen.findByText("No folders yet");
+    // Back on Repositories, the stale list is scanned again (not served from cache).
+    fireEvent.click(screen.getByRole("button", { name: "Repositories" }));
+    await waitFor(() => expect(repos).toHaveBeenCalledTimes(2));
   });
 });

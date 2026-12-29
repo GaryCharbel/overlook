@@ -21,6 +21,11 @@ body {
   overflow: hidden;
 }
 
+h1:focus,
+h2:focus {
+  outline: none;
+}
+
 h1,
 h2,
 h3 {

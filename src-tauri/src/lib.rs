@@ -32,6 +32,7 @@ pub fn run() {
             commands::folders_list,
             commands::folders_add,
             commands::folders_remove,
+            commands::repos_discover,
         ])
         .run(tauri::generate_context!())
         .expect("Overlook could not start its window");

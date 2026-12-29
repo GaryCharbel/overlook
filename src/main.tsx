@@ -6,6 +6,7 @@ import "./ui/base.css";
 import "./ui/components.css";
 import "./app/shell.css";
 import "./features/setup/setup.css";
+import "./features/repos/repos.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root element in index.html");

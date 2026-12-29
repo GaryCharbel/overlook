@@ -10,6 +10,7 @@
     "allow-tools-status",
     "allow-folders-list",
     "allow-folders-add",
-    "allow-folders-remove"
+    "allow-folders-remove",
+    "allow-repos-discover"
   ]
 }

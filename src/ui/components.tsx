@@ -95,7 +95,7 @@ export function PageHeader({
   return (
     <header className="page-header">
       <div className="page-title">
-        <h1>{title}</h1>
+        <h1 tabIndex={-1}>{title}</h1>
         {info && <InfoTip label={title}>{info}</InfoTip>}
       </div>
       {actions && <div className="page-actions">{actions}</div>}

@@ -1,0 +1,63 @@
+.repo-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-4);
+}
+.repo-count {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
+.repo-count-sub {
+  color: var(--text-muted);
+}
+.repo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.repo-card {
+  padding: var(--space-4);
+  min-width: 0;
+}
+.repo-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.repo-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-lg);
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+.repo-path {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.notice-warning {
+  color: var(--warning);
+  background: var(--warning-bg);
+}
+.notice-warning .tool-action,
+.notice-warning li {
+  color: var(--text);
+}
+.notice summary {
+  cursor: pointer;
+}
+.problem-list {
+  margin: var(--space-2) 0;
+  padding-left: var(--space-5);
+}
