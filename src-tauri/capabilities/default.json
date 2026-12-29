@@ -11,6 +11,7 @@
     "allow-folders-list",
     "allow-folders-add",
     "allow-folders-remove",
-    "allow-repos-discover"
+    "allow-repos-discover",
+    "allow-repos-status"
   ]
 }

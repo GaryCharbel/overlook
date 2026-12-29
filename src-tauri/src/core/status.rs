@@ -51,6 +51,9 @@ pub struct Upstream {
 pub struct Status {
     pub head: Head,
     pub upstream: Option<Upstream>,
+    /// Tracked entries with any change, counted once each: a file staged
+    /// and then edited again (`MM`) is one entry, not two.
+    pub changed_entries: u32,
     /// Entries with a change in the index (staged).
     pub staged: u32,
     /// Entries with a change in the working tree that is not staged.
@@ -192,6 +195,7 @@ pub fn parse_status(stdout: &[u8]) -> Result<Status, String> {
     Ok(Status {
         head,
         upstream,
+        changed_entries: s.changed,
         staged: s.staged,
         unstaged: s.unstaged,
         untracked_items: s.untracked,
@@ -203,6 +207,7 @@ pub fn parse_status(stdout: &[u8]) -> Result<Status, String> {
 
 #[derive(Default)]
 struct Counts {
+    changed: u32,
     staged: u32,
     unstaged: u32,
     untracked: u32,
@@ -212,6 +217,10 @@ struct Counts {
 
 impl Counts {
     fn add(&mut self, (x, y): (char, char)) {
+        // One entry, however many sides changed.
+        if x != '.' || y != '.' {
+            self.changed += 1;
+        }
         if x != '.' {
             self.staged += 1;
         }
@@ -795,5 +804,20 @@ u AU N... 000000 100644 000000 100644 0000000000000000000000000000000000000000 5
         let st = ok(&bytes);
         assert_eq!(st.untracked_items, 1);
         assert_eq!(st.unparsed, vec!["\u{fffd}\u{fffd}".to_string()]);
+    }
+
+    #[test]
+    fn a_file_staged_and_edited_again_is_one_changed_entry() {
+        let h = "1111111111111111111111111111111111111111";
+        let mut bytes = head("");
+        for (xy, path) in [("MM", "a.txt"), ("M.", "b.txt"), (".M", "c.txt")] {
+            bytes.extend_from_slice(
+                format!("1 {xy} N... 100644 100644 100644 {h} {h} {path}").as_bytes(),
+            );
+            bytes.push(0);
+        }
+        let s = ok(&bytes);
+        assert_eq!((s.changed_entries, s.staged, s.unstaged), (3, 2, 2));
+        assert!(s.unparsed.is_empty(), "{:?}", s.unparsed);
     }
 }

@@ -3,4 +3,5 @@ pub mod discovery;
 mod job;
 pub mod runner;
 pub mod settings;
+pub mod status;
 pub mod tools;
