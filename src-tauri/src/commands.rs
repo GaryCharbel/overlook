@@ -11,6 +11,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::core::discovery::RepoKind;
 use crate::core::github::{GithubRepo, PrSummary};
+use crate::core::pulls::PullRequest;
 use crate::core::status::{Head, Upstream};
 use crate::sources::discovery::scan_folders;
 use crate::sources::github::{GithubReading, read_github_all};
@@ -351,6 +352,7 @@ pub enum GithubInfo {
     Ok {
         repo: GithubRepo,
         prs: PrSummary,
+        pulls: Vec<PullRequest>,
     },
     Failed {
         title: String,
@@ -377,8 +379,8 @@ pub struct GithubResult {
 /// One GitHub read at a time (each reads every repository).
 static GITHUB: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Open pull requests and failing checks for the given repositories, from
-/// the GitHub CLI. Same folder boundary as repos_status: paths outside the
+/// Open pull requests (with their checks and blockers) and the card counts
+/// for the given repositories, from the GitHub CLI. Same folder boundary as repos_status: paths outside the
 /// chosen folders are refused without running git or gh.
 #[tauri::command]
 pub async fn repos_github(
@@ -406,7 +408,9 @@ pub async fn repos_github(
                 Checked::Allowed { asked, .. } => RepoGithub {
                     path: asked,
                     github: match readings.next() {
-                        Some(GithubReading::Ok { repo, prs }) => GithubInfo::Ok { repo, prs },
+                        Some(GithubReading::Ok { repo, prs, pulls }) => {
+                            GithubInfo::Ok { repo, prs, pulls }
+                        }
                         Some(GithubReading::NotGithub) => GithubInfo::NotGithub,
                         Some(GithubReading::Failed {
                             title,

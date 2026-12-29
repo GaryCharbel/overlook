@@ -1,5 +1,5 @@
-//! GitHub-side rules. Pure: reads a remote URL and what
-//! `gh pr list --json number,isDraft,statusCheckRollup` prints.
+//! GitHub-side rules. Pure: reads a remote URL, classifies gh errors and
+//! check states (pull requests themselves are in `pulls`).
 
 use serde::{Deserialize, Serialize};
 
@@ -89,15 +89,6 @@ pub struct PrSummary {
 /// How many open pull requests are counted per repository.
 pub const PR_LIMIT: usize = 100;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PrJson {
-    #[serde(default)]
-    is_draft: bool,
-    #[serde(default)]
-    status_check_rollup: Vec<CheckJson>,
-}
-
 /// One entry of `statusCheckRollup`: a CheckRun (`name`, `status`,
 /// `conclusion`) or a StatusContext (`context`, `state`).
 #[derive(Deserialize)]
@@ -146,31 +137,6 @@ pub(crate) fn verdict(c: &CheckJson) -> Verdict {
         // later, or an entry with neither status nor state.
         Verdict::Unknown
     }
-}
-
-/// Reads `gh pr list --json number,isDraft,statusCheckRollup` output.
-pub fn summarize_prs(stdout: &str) -> Result<PrSummary, String> {
-    let prs: Vec<PrJson> = serde_json::from_str(stdout)
-        .map_err(|e| format!("GitHub's answer wasn't in the expected form ({e})"))?;
-    let mut s = PrSummary {
-        more: prs.len() > PR_LIMIT,
-        ..PrSummary::default()
-    };
-    for pr in prs.iter().take(PR_LIMIT) {
-        s.open += 1;
-        if pr.is_draft {
-            s.drafts += 1;
-        }
-        let verdicts: Vec<Verdict> = pr.status_check_rollup.iter().map(verdict).collect();
-        if verdicts.contains(&Verdict::Failed) {
-            s.failing += 1;
-        } else if verdicts.contains(&Verdict::Running) {
-            s.running += 1;
-        } else if verdicts.contains(&Verdict::Unknown) {
-            s.unknown += 1;
-        }
-    }
-    Ok(s)
 }
 
 /// What a failed `gh` call means, from its error output.
@@ -265,82 +231,6 @@ mod tests {
         ] {
             assert_eq!(parse_remote(url), None, "{url}");
         }
-    }
-
-    #[test]
-    fn summarizes_pull_requests_and_checks() {
-        // Shape gh 2.92 prints.
-        let out = r#"[
-          {"number":5,"isDraft":false,"statusCheckRollup":[
-            {"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},
-            {"__typename":"CheckRun","name":"installer","status":"COMPLETED","conclusion":"SKIPPED"}]},
-          {"number":4,"isDraft":true,"statusCheckRollup":[
-            {"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"FAILURE"},
-            {"__typename":"CheckRun","name":"lint","status":"IN_PROGRESS","conclusion":""}]},
-          {"number":3,"isDraft":false,"statusCheckRollup":[
-            {"__typename":"CheckRun","name":"ci","status":"QUEUED","conclusion":null}]},
-          {"number":2,"isDraft":false,"statusCheckRollup":[
-            {"__typename":"StatusContext","context":"deploy","state":"ERROR"}]},
-          {"number":1,"isDraft":false,"statusCheckRollup":[]}
-        ]"#;
-        assert_eq!(
-            summarize_prs(out),
-            Ok(PrSummary {
-                open: 5,
-                more: false,
-                drafts: 1,
-                failing: 2,
-                running: 1,
-                unknown: 0,
-            })
-        );
-        assert_eq!(summarize_prs("[]"), Ok(PrSummary::default()));
-        assert!(summarize_prs("not json").is_err());
-    }
-
-    #[test]
-    fn check_states_that_arent_clearly_fine_are_not_called_fine() {
-        let one = |check: &str| {
-            summarize_prs(&format!(
-                r#"[{{"isDraft":false,"statusCheckRollup":[{check}]}}]"#
-            ))
-            .unwrap()
-        };
-        let fine = |c: &str| {
-            one(c)
-                == PrSummary {
-                    open: 1,
-                    ..PrSummary::default()
-                }
-        };
-        assert!(fine(r#"{"status":"COMPLETED","conclusion":"NEUTRAL"}"#));
-        assert!(fine(r#"{"status":"COMPLETED","conclusion":"SKIPPED"}"#));
-        assert!(fine(r#"{"state":"SUCCESS"}"#));
-        for c in [
-            r#"{"status":"COMPLETED","conclusion":""}"#,
-            r#"{"status":"COMPLETED","conclusion":null}"#,
-            r#"{"status":"COMPLETED","conclusion":"STALE"}"#,
-            r#"{"status":"COMPLETED","conclusion":"SOMETHING_NEW"}"#,
-            r#"{}"#,
-        ] {
-            assert_eq!(one(c).unknown, 1, "{c}");
-        }
-        for c in [
-            r#"{"state":"PENDING"}"#,
-            r#"{"state":"EXPECTED"}"#,
-            r#"{"status":"WAITING"}"#,
-        ] {
-            assert_eq!(one(c).running, 1, "{c}");
-        }
-    }
-
-    #[test]
-    fn more_than_the_limit_is_flagged() {
-        let many: Vec<String> = (0..PR_LIMIT + 1)
-            .map(|_| r#"{"isDraft":false,"statusCheckRollup":[]}"#.to_string())
-            .collect();
-        let s = summarize_prs(&format!("[{}]", many.join(","))).unwrap();
-        assert_eq!((s.open as usize, s.more), (PR_LIMIT, true));
     }
 
     #[test]

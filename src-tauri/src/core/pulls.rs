@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::github::{CheckJson, GithubRepo, PR_LIMIT, Verdict, verdict};
+use super::github::{CheckJson, GithubRepo, PR_LIMIT, PrSummary, Verdict, verdict};
 
 /// The fields asked of `gh pr list --json`.
 pub const PR_FIELDS: &str = "number,title,headRefName,baseRefName,author,isDraft,\
@@ -348,6 +348,29 @@ pub fn parse_pulls(stdout: &str, repo: &GithubRepo) -> Result<PullList, String> 
     Ok(PullList { prs, more })
 }
 
+/// The counts shown on a repository card, from the same reading.
+pub fn summarize(list: &PullList) -> PrSummary {
+    let mut s = PrSummary {
+        more: list.more,
+        ..PrSummary::default()
+    };
+    for pr in &list.prs {
+        s.open += 1;
+        if pr.draft {
+            s.drafts += 1;
+        }
+        let c = &pr.checks;
+        if c.failed > 0 {
+            s.failing += 1;
+        } else if c.running > 0 {
+            s.running += 1;
+        } else if c.unknown > 0 {
+            s.unknown += 1;
+        }
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -677,5 +700,83 @@ mod tests {
         ));
         assert_eq!(pr.blockers, vec![Blocker::BlockedByRules]);
         assert_eq!(pr.state, PrState::Blocked);
+    }
+
+    fn summary(json: &str) -> PrSummary {
+        summarize(&parse_pulls(json, &repo()).unwrap())
+    }
+
+    #[test]
+    fn summarizes_pull_requests_and_checks() {
+        // Shape gh 2.92 prints.
+        let out = r#"[
+          {"number":5,"isDraft":false,"statusCheckRollup":[
+            {"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},
+            {"__typename":"CheckRun","name":"installer","status":"COMPLETED","conclusion":"SKIPPED"}]},
+          {"number":4,"isDraft":true,"statusCheckRollup":[
+            {"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"FAILURE"},
+            {"__typename":"CheckRun","name":"lint","status":"IN_PROGRESS","conclusion":""}]},
+          {"number":3,"isDraft":false,"statusCheckRollup":[
+            {"__typename":"CheckRun","name":"ci","status":"QUEUED","conclusion":null}]},
+          {"number":2,"isDraft":false,"statusCheckRollup":[
+            {"__typename":"StatusContext","context":"deploy","state":"ERROR"}]},
+          {"number":1,"isDraft":false,"statusCheckRollup":[]}
+        ]"#;
+        assert_eq!(
+            summary(out),
+            PrSummary {
+                open: 5,
+                more: false,
+                drafts: 1,
+                failing: 2,
+                running: 1,
+                unknown: 0,
+            }
+        );
+        assert_eq!(summary("[]"), PrSummary::default());
+    }
+
+    #[test]
+    fn check_states_that_arent_clearly_fine_are_not_called_fine() {
+        let one = |check: &str| {
+            summary(&format!(
+                r#"[{{"number":1,"isDraft":false,"statusCheckRollup":[{check}]}}]"#
+            ))
+        };
+        let fine = |c: &str| {
+            one(c)
+                == PrSummary {
+                    open: 1,
+                    ..PrSummary::default()
+                }
+        };
+        assert!(fine(r#"{"status":"COMPLETED","conclusion":"NEUTRAL"}"#));
+        assert!(fine(r#"{"status":"COMPLETED","conclusion":"SKIPPED"}"#));
+        assert!(fine(r#"{"state":"SUCCESS"}"#));
+        for c in [
+            r#"{"status":"COMPLETED","conclusion":""}"#,
+            r#"{"status":"COMPLETED","conclusion":null}"#,
+            r#"{"status":"COMPLETED","conclusion":"STALE"}"#,
+            r#"{"status":"COMPLETED","conclusion":"SOMETHING_NEW"}"#,
+            r#"{}"#,
+        ] {
+            assert_eq!(one(c).unknown, 1, "{c}");
+        }
+        for c in [
+            r#"{"state":"PENDING"}"#,
+            r#"{"state":"EXPECTED"}"#,
+            r#"{"status":"WAITING"}"#,
+        ] {
+            assert_eq!(one(c).running, 1, "{c}");
+        }
+    }
+
+    #[test]
+    fn summary_flags_more_than_the_limit() {
+        let many: Vec<String> = (0..PR_LIMIT + 1)
+            .map(|i| format!(r#"{{"number":{i}}}"#))
+            .collect();
+        let s = summary(&format!("[{}]", many.join(",")));
+        assert_eq!((s.open as usize, s.more), (PR_LIMIT, true));
     }
 }

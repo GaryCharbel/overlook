@@ -5,9 +5,10 @@
 use std::path::{Path, PathBuf};
 
 use crate::core::github::{
-    GhProblem, GithubRepo, PR_LIMIT, PrSummary, classify_gh_error, parse_remote, summarize_prs,
+    GhProblem, GithubRepo, PR_LIMIT, PrSummary, classify_gh_error, parse_remote,
 };
 use crate::core::policy::Tool;
+use crate::core::pulls::{PR_FIELDS, PullRequest, parse_pulls, summarize};
 use crate::core::text::first_line;
 use crate::sources::pool;
 use crate::sources::runner::{RunError, Runner};
@@ -21,7 +22,11 @@ pub enum GithubReading {
     NotGithub,
     Ok {
         repo: GithubRepo,
+        /// The counts for the repository card.
         prs: PrSummary,
+        /// The open pull requests themselves (at most `PR_LIMIT`), from the
+        /// same reading, so GitHub is asked once.
+        pulls: Vec<PullRequest>,
     },
     /// What happened and what to do. `offline` when GitHub couldn't be
     /// reached (the UI keeps showing older data as old, never as zero).
@@ -83,7 +88,7 @@ pub fn read_github(runner: &dyn Runner, repo: &Path) -> GithubReading {
         "--limit",
         limit.as_str(),
         "--json",
-        "number,isDraft,statusCheckRollup",
+        PR_FIELDS,
     ];
     let out = match runner.run(Tool::Gh, None, &args) {
         Ok(out) => out,
@@ -140,8 +145,12 @@ pub fn read_github(runner: &dyn Runner, repo: &Path) -> GithubReading {
             ),
         };
     }
-    match summarize_prs(&out.stdout) {
-        Ok(prs) => GithubReading::Ok { repo: gh_repo, prs },
+    match parse_pulls(&out.stdout, &gh_repo) {
+        Ok(list) => GithubReading::Ok {
+            prs: summarize(&list),
+            pulls: list.prs,
+            repo: gh_repo,
+        },
         Err(detail) => failed(
             detail,
             "Update the GitHub CLI (`winget upgrade GitHub.cli`), then press Scan again.",
