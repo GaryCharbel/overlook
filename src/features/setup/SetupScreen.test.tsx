@@ -267,4 +267,16 @@ describe("Folders card", () => {
     expect(await screen.findByText(/couldn't read its settings file/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
+
+  it("moves focus to Add folder after removing the last folder", async () => {
+    let list = [{ path: "D:\\code", state: "ok" }];
+    folders.mockImplementation(async (cmd: string) => {
+      if (cmd === "folders_remove") list = [];
+      return list;
+    });
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove D:\\code" }));
+    expect(await screen.findByText("No folders yet")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Add folder"));
+  });
 });

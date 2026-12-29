@@ -130,3 +130,18 @@ fn adding_a_parent_reports_what_it_replaced() {
     assert_eq!(settings.folders, vec![dir.path().join("parent")]);
     assert_eq!(replaced, vec![inner]);
 }
+
+/// A folder name that isn't valid Unicode can't be stored as JSON: the save
+/// must fail with an error, never panic (release builds abort on a panic).
+#[test]
+fn a_name_that_cannot_be_saved_is_an_error_not_a_crash() {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    let (dir, store) = store();
+    let mut odd = dir.path().as_os_str().to_owned();
+    odd.push("\\");
+    odd.push(OsString::from_wide(&[0xD800]));
+    let err = store.add_folder(&PathBuf::from(odd)).unwrap_err();
+    assert!(matches!(err, SettingsError::Unwritable { .. }), "{err:?}");
+    assert!(store.load().unwrap().folders.is_empty(), "nothing saved");
+}

@@ -194,13 +194,22 @@ pub fn folder_state(path: &Path) -> FolderState {
 /// network share doesn't hold up the rest.
 pub fn folder_states(paths: &[PathBuf]) -> Vec<FolderState> {
     std::thread::scope(|scope| {
+        // If Windows can't start a thread, check that folder right here
+        // instead (spawn would panic, and release builds abort on panic).
         let handles: Vec<_> = paths
             .iter()
-            .map(|p| scope.spawn(move || folder_state(p)))
+            .map(|p| {
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || folder_state(p))
+                    .map_err(|_| folder_state(p))
+            })
             .collect();
         handles
             .into_iter()
-            .map(|h| h.join().unwrap_or(FolderState::Unreachable))
+            .map(|h| match h {
+                Ok(h) => h.join().unwrap_or(FolderState::Unreachable),
+                Err(state) => state,
+            })
             .collect()
     })
 }

@@ -38,12 +38,12 @@ const STATE_HELP: Record<Exclude<FolderEntry["state"], "ok">, { label: string; a
   unreachable: {
     label: "Can't reach",
     action:
-      "Overlook can't reach this folder right now. Check the drive or network connection, then press F5.",
+      "Overlook can't reach this folder right now. Check the drive, the network connection or the folder's permissions, then press F5.",
   },
 };
 
 /** Which control should get focus after the list changes. */
-type FocusTarget = { kind: "add" } | { kind: "remove"; path: string } | { kind: "heading" };
+type FocusTarget = { kind: "add" } | { kind: "remove"; path: string };
 
 export function FoldersCard() {
   const folders = useFolders();
@@ -61,15 +61,15 @@ export function FoldersCard() {
     const selector =
       focusTarget.kind === "remove"
         ? `[data-remove="${CSS.escape(focusTarget.path)}"]`
-        : focusTarget.kind === "add"
-          ? "[data-add-folder]"
-          : "h2";
-    const el = cardRef.current.querySelector<HTMLElement>(selector);
-    if (el) {
-      el.focus();
-      setFocusTarget(null);
-    }
-  }, [focusTarget, folders.data]);
+        : "[data-add-folder]";
+    // One attempt only: if the target isn't there (the list failed to load,
+    // say), fall back to the card title rather than jumping later.
+    const el =
+      cardRef.current.querySelector<HTMLElement>(selector) ??
+      cardRef.current.querySelector<HTMLElement>("h2");
+    el?.focus();
+    setFocusTarget(null);
+  }, [focusTarget]);
 
   const onAdd = () => {
     if (add.isPending) return;
