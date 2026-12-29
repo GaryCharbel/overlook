@@ -335,7 +335,6 @@ const CONFIG: Spec = Spec {
     flags: &[
         F::Val("--get"),
         F::Val("--get-all"),
-        F::Val("--get-regexp"),
         F::Bare("-z"),
         F::Bare("--null"),
     ],
@@ -343,11 +342,12 @@ const CONFIG: Spec = Spec {
     max_pos: 0,
 };
 
-/// Config keys Overlook may read: remotes and branch tracking only. Never
-/// credentials, http headers or anything else that can hold a secret.
-const CONFIG_KEY_PREFIXES: &[&str] = &["remote.", "branch.", "^remote\\.", "^branch\\."];
+/// Literal config keys Overlook may read: where remotes point and which
+/// remote branch a local branch tracks. No regex forms (`--get-regexp` can be
+/// widened with `|` to dump secrets), no credentials, no http headers.
 const CONFIG_KEYS: &[&str] = &["init.defaultbranch", "core.bare"];
-const CONFIG_SECRET_WORDS: &[&str] = &["credential", "extraheader", "token", "password"];
+const REMOTE_KEY_SUFFIXES: &[&str] = &[".url", ".pushurl", ".fetch"];
+const BRANCH_KEY_SUFFIXES: &[&str] = &[".remote", ".merge", ".pushremote"];
 
 fn check_git(args: &[&str]) -> Result<(), Refusal> {
     let (sub, rest) = (args[0], &args[1..]);
@@ -362,7 +362,20 @@ fn check_git(args: &[&str]) -> Result<(), Refusal> {
         "rev-parse" => parse(&REV_PARSE, rest).map(drop),
         "status" => parse(&STATUS, rest).map(drop),
         "for-each-ref" => parse(&FOR_EACH_REF, rest).map(drop),
-        "log" => parse(&LOG, rest).map(drop),
+        "log" => {
+            parse(&LOG, rest)?;
+            // %G… placeholders verify signatures, which runs the
+            // repository's gpg.program.
+            if rest.iter().any(|a| {
+                (a.starts_with("--format=") || a.starts_with("--pretty=")) && a.contains("%G")
+            }) {
+                return Err(shape(
+                    "git log",
+                    "signature placeholders (%G) are not allowed",
+                ));
+            }
+            Ok(())
+        }
         "rev-list" => parse(&REV_LIST, rest).map(drop),
         "merge-base" => parse(&MERGE_BASE, rest).map(drop),
         "show-ref" => parse(&SHOW_REF, rest).map(drop),
@@ -384,35 +397,50 @@ fn check_git(args: &[&str]) -> Result<(), Refusal> {
     }
 }
 
-/// Exactly one of `--get <key>`, `--get-all <key>`, `--get-regexp <pattern>`,
-/// with the key limited to remote and branch settings.
+/// Exactly one of `--get <key>` or `--get-all <key>`, with a literal key
+/// from the read list.
 fn check_git_config(rest: &[&str]) -> Result<(), Refusal> {
     parse(&CONFIG, rest)?;
     let reads: Vec<usize> = rest
         .iter()
         .enumerate()
-        .filter(|(_, a)| matches!(**a, "--get" | "--get-all" | "--get-regexp"))
+        .filter(|(_, a)| matches!(**a, "--get" | "--get-all"))
         .map(|(i, _)| i)
         .collect();
     let [i] = reads.as_slice() else {
-        return Err(shape(
-            "git config",
-            "needs exactly one --get, --get-all or --get-regexp",
-        ));
+        return Err(shape("git config", "needs exactly one --get or --get-all"));
     };
-    let key = rest[i + 1].to_ascii_lowercase();
-    if CONFIG_SECRET_WORDS.iter().any(|w| key.contains(w)) {
-        return Err(shape("git config", "that key can hold a secret"));
-    }
-    if CONFIG_KEYS.contains(&key.as_str()) || CONFIG_KEY_PREFIXES.iter().any(|p| key.starts_with(p))
-    {
+    if config_key_allowed(rest[i + 1]) {
         Ok(())
     } else {
         Err(shape(
             "git config",
-            "only remote.* and branch.* settings may be read",
+            "only remote URLs and branch tracking keys may be read",
         ))
     }
+}
+
+fn config_key_allowed(key: &str) -> bool {
+    // Literal keys only: letters, digits and the characters branch and
+    // remote names use. Rules out every regex and shell metacharacter.
+    let literal = !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'));
+    if !literal {
+        return false;
+    }
+    let lower = key.to_ascii_lowercase();
+    let middle_ok = |prefix: &str, suffixes: &[&str]| {
+        lower.strip_prefix(prefix).is_some_and(|rest| {
+            suffixes
+                .iter()
+                .any(|s| rest.strip_suffix(s).is_some_and(|name| !name.is_empty()))
+        })
+    };
+    CONFIG_KEYS.contains(&lower.as_str())
+        || middle_ok("remote.", REMOTE_KEY_SUFFIXES)
+        || middle_ok("branch.", BRANCH_KEY_SUFFIXES)
 }
 
 // ----------------------------------------------------------------- gh
@@ -504,16 +532,40 @@ fn check_gh(args: &[&str]) -> Result<(), Refusal> {
         ["--version"] => Ok(()),
         // One exact form: it never includes the token.
         ["auth", "status", "--json", "hosts"] => Ok(()),
-        ["pr", "list", rest @ ..] => parse(&GH_PR_LIST, rest).map(drop),
-        ["pr", "view", rest @ ..] => parse(&GH_PR_VIEW, rest).map(drop),
-        ["pr", "checks", rest @ ..] => parse(&GH_PR_CHECKS, rest).map(drop),
-        ["repo", "view", rest @ ..] => parse(&GH_REPO_VIEW, rest).map(drop),
+        ["pr", "list", rest @ ..] => gh_targets_github(rest, parse(&GH_PR_LIST, rest)?),
+        ["pr", "view", rest @ ..] => gh_targets_github(rest, parse(&GH_PR_VIEW, rest)?),
+        ["pr", "checks", rest @ ..] => gh_targets_github(rest, parse(&GH_PR_CHECKS, rest)?),
+        ["repo", "view", rest @ ..] => gh_targets_github(rest, parse(&GH_REPO_VIEW, rest)?),
         ["api", rest @ ..] => check_gh_api(rest),
         _ => Err(Refusal::Subcommand(format!(
             "gh {}",
             args.iter().take(2).copied().collect::<Vec<_>>().join(" ")
         ))),
     }
+}
+
+/// A `--repo`/`-R` value must be a plain `owner/name` and a positional (PR
+/// number, branch or repo) may not be a URL, so gh never talks to, or sends
+/// the sign-in to, another host.
+fn gh_targets_github(rest: &[&str], positionals: Vec<&str>) -> Result<(), Refusal> {
+    let plain_repo = |v: &str| {
+        let mut parts = v.split('/');
+        matches!((parts.next(), parts.next(), parts.next()), (Some(o), Some(n), None)
+            if !o.is_empty() && !n.is_empty()
+                && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.')))
+    };
+    for (i, a) in rest.iter().enumerate() {
+        if matches!(*a, "--repo" | "-R") && !rest.get(i + 1).is_some_and(|v| plain_repo(v)) {
+            return Err(shape("gh", "--repo must be owner/name on github.com"));
+        }
+    }
+    if positionals
+        .iter()
+        .any(|p| p.contains("://") || p.contains(':'))
+    {
+        return Err(shape("gh", "URLs are not allowed as arguments"));
+    }
+    Ok(())
 }
 
 /// `gh api`: GET only, no request body, only `Accept` headers, and only a
@@ -589,7 +641,8 @@ mod tests {
             &["show-ref", "--verify", "--quiet", "refs/heads/main"],
             &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"],
             &["config", "--get", "remote.origin.url"],
-            &["config", "--get-regexp", "^branch\\..*\\.merge$"],
+            &["config", "--get", "branch.feature/login-form.merge"],
+            &["config", "--get-all", "remote.origin.fetch"],
             &["config", "--get", "init.defaultBranch"],
             &["worktree", "list", "--porcelain"],
             &["remote"],
@@ -672,6 +725,14 @@ mod tests {
             &["config", "--get-regexp", "^http\\..*extraheader"],
             &["config", "--get", "remote.origin.token"],
             &["config", "--get-regexp", "."],
+            // Re-review finding: regex alternation widened the key filter.
+            &["config", "--get-regexp", "^remote\\.|^http\\."],
+            &["config", "--get-regexp", "remote.|."],
+            &["config", "--get", "remote.origin.url|http.x"],
+            &["config", "--get", "remote..url"],
+            &["config", "--get", "remote.origin.extraheader"],
+            &["config", "--get", "http.https://github.com/.extraheader"],
+            &["config", "--get", "branch.main.description"],
         ] {
             assert!(git(args).is_err(), "should refuse {args:?}");
         }
@@ -691,6 +752,8 @@ mod tests {
             &["status", "--porcelain=v3"],
             &["show-ref", "--exclude-existing"],
             &["merge-base", "--fork-point", "a"],
+            &["log", "--format=%H %G?"],
+            &["log", "--pretty=format:%GS"],
             &["worktree", "list", "--expire=now"],
             &["--version", "--build-options"],
         ] {
@@ -720,6 +783,14 @@ mod tests {
                 "50",
             ],
             &["pr", "view", "12", "--json", "mergeable,mergeStateStatus"],
+            &[
+                "pr",
+                "list",
+                "-R",
+                "octo-org/sample.repo",
+                "--json",
+                "number",
+            ],
             &["pr", "checks", "12", "--json", "state,name"],
             &["repo", "view", "--json", "defaultBranchRef"],
             &["api", "repos/o/r/commits/abc/check-runs"],
@@ -759,6 +830,10 @@ mod tests {
             &["repo", "delete", "o/r"],
             &["repo", "view", "-w"],
             &["repo", "view", "-cw"],
+            &["pr", "list", "-R", "ghe.example.invalid/o/r"],
+            &["pr", "list", "--repo", "https://example.invalid/o/r"],
+            &["pr", "view", "https://example.invalid/o/r/pull/1"],
+            &["repo", "view", "example.invalid:o/r"],
             &["workflow", "run", "ci.yml"],
         ] {
             assert!(gh(args).is_err(), "should refuse {args:?}");
