@@ -22,6 +22,10 @@ serde_json = "1.0.157"
 tauri-plugin-dialog = "2.9.0"
 thiserror = "2.0.27"
 
+[target.'cfg(windows)'.dependencies]
+# Job objects: end a command's whole process tree on timeout or exit.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
 [dev-dependencies]
 tempfile = "3.27.0"
 
