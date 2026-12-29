@@ -178,10 +178,29 @@ fn offline_is_unknown_not_fine_and_not_broken() {
 #[test]
 fn expired_sign_in_is_a_warning_with_detail() {
     let r = base(auth(
-        r#"{"hosts":{"github.com":[{"state":"error","active":true,"login":"x","error":"HTTP 401: Bad credentials"}]}}"#,
+        r#"{"hosts":{"github.com":[{"state":"error","active":true,"login":"x","tokenSource":"keyring","error":"HTTP 401: Bad credentials"}]}}"#,
     ));
     match check_tools(&r, 0).sign_in {
-        Check::Warning { title, .. } => assert!(title.contains("Bad credentials"), "{title}"),
+        Check::Warning { title, action } => {
+            assert!(
+                title.contains("GitHub rejected the saved sign-in"),
+                "{title}"
+            );
+            assert!(action.contains("gh auth login"), "{action}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn bad_environment_token_says_to_fix_the_variable() {
+    let r = base(auth(
+        r#"{"hosts":{"github.com":[{"state":"error","active":true,"login":"x","tokenSource":"GH_TOKEN","error":"HTTP 401"}]}}"#,
+    ));
+    match check_tools(&r, 0).sign_in {
+        Check::Warning { action, .. } => {
+            assert!(action.contains("environment variable"), "{action}")
+        }
         other => panic!("{other:?}"),
     }
 }

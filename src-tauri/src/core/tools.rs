@@ -33,8 +33,11 @@ pub enum Auth {
         detail: String,
     },
     /// gh reached GitHub and the sign-in is broken (expired, revoked).
+    /// `detail` is one short plain line, never raw gh output. `from_env` is
+    /// true when gh took the sign-in from GH_TOKEN or GITHUB_TOKEN.
     Broken {
         detail: String,
+        from_env: bool,
     },
 }
 
@@ -54,11 +57,13 @@ struct Account {
     login: String,
     #[serde(default)]
     error: String,
+    #[serde(default, rename = "tokenSource")]
+    token_source: String,
 }
 
 /// Reads `gh auth status --json hosts`. Only the active github.com account
-/// counts. Fields the app doesn't need (scopes, token source) are ignored;
-/// gh never prints the token in this form.
+/// counts. Fields the app doesn't need (scopes) are ignored; gh never prints
+/// the token in this form.
 pub fn parse_auth_status(stdout: &str) -> Result<Auth, String> {
     let parsed: StatusJson =
         serde_json::from_str(stdout).map_err(|e| format!("unexpected gh output: {e}"))?;
@@ -83,8 +88,27 @@ pub fn parse_auth_status(stdout: &str) -> Result<Auth, String> {
         },
         "timeout" => Auth::Unconfirmed { detail: detail() },
         _ if looks_offline(&acc.error) => Auth::Unconfirmed { detail: detail() },
-        _ => Auth::Broken { detail: detail() },
+        _ => Auth::Broken {
+            detail: summarize_error(&acc.error),
+            from_env: acc.token_source.contains("TOKEN"),
+        },
     })
+}
+
+/// One short line for the UI. gh's error can hold a whole HTTP body.
+fn summarize_error(error: &str) -> String {
+    if error.contains("401") || error.to_ascii_lowercase().contains("bad credentials") {
+        return "GitHub rejected the saved sign-in".into();
+    }
+    let line = error.lines().next().unwrap_or("").trim();
+    if line.is_empty() {
+        return "GitHub reported a sign-in problem".into();
+    }
+    let mut short: String = line.chars().take(100).collect();
+    if line.chars().count() > 100 {
+        short.push('…');
+    }
+    short
 }
 
 fn looks_offline(error: &str) -> bool {
@@ -180,12 +204,39 @@ mod tests {
 
     #[test]
     fn broken_sign_in() {
-        let out = r#"{"hosts":{"github.com":[{"state":"error","active":true,"login":"x","error":"HTTP 401: Bad credentials"}]}}"#;
+        // Shape gh 2.92 prints for a rejected token: a whole HTTP body.
+        let out = r#"{"hosts":{"github.com":[{"state":"error","active":true,"login":"x","tokenSource":"keyring","error":"non-200 OK status code: 401 Unauthorized body: \"{\r\n  \\\"message\\\": \\\"Bad credentials\\\"\r\n}\""}]}}"#;
         assert_eq!(
             parse_auth_status(out),
             Ok(Auth::Broken {
-                detail: "HTTP 401: Bad credentials".into()
+                detail: "GitHub rejected the saved sign-in".into(),
+                from_env: false,
             })
+        );
+    }
+
+    #[test]
+    fn broken_sign_in_from_environment_variable() {
+        let out = r#"{"hosts":{"github.com":[{"state":"error","active":true,"login":"x","tokenSource":"GH_TOKEN","error":"HTTP 401"}]}}"#;
+        assert!(matches!(
+            parse_auth_status(out),
+            Ok(Auth::Broken { from_env: true, .. })
+        ));
+    }
+
+    #[test]
+    fn long_errors_become_one_short_line() {
+        let long = "x".repeat(300);
+        let out = format!(
+            r#"{{"hosts":{{"github.com":[{{"state":"error","active":true,"login":"x","error":"{long}\nsecond"}}]}}}}"#
+        );
+        let Ok(Auth::Broken { detail, .. }) = parse_auth_status(&out) else {
+            panic!("expected Broken");
+        };
+        assert!(detail.chars().count() <= 101, "{detail}");
+        assert!(
+            !detail.contains('\n') && !detail.contains("second"),
+            "{detail}"
         );
     }
 

@@ -152,8 +152,15 @@ fn check_sign_in(result: Result<Output, RunError>) -> Check {
             title: "Couldn't reach GitHub to confirm your sign-in".into(),
             action: "Check your connection, then press Check again. Local data still works offline.".into(),
         },
-        Ok(Auth::Broken { detail }) => Check::Warning {
-            title: format!("Your GitHub sign-in needs renewing ({detail})"),
+        Ok(Auth::Broken {
+            detail,
+            from_env: true,
+        }) => Check::Warning {
+            title: format!("{detail} (it comes from the GH_TOKEN or GITHUB_TOKEN environment variable)"),
+            action: "Update or remove that environment variable, restart Overlook, then press Check again.".into(),
+        },
+        Ok(Auth::Broken { detail, .. }) => Check::Warning {
+            title: format!("{detail}: your GitHub sign-in needs renewing"),
             action: "Run `gh auth login` in a terminal, then press Check again.".into(),
         },
         Err(_) => Check::Unknown {
