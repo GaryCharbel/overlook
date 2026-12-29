@@ -239,3 +239,40 @@ fn names_with_spaces_and_other_alphabets() {
     names.sort();
     assert_eq!(names, vec!["café app".to_string(), "مشروع".to_string()]);
 }
+
+/// A `.git` that is a junction to a git folder kept elsewhere is a
+/// repository (Linked), and its working folder isn't walked.
+#[test]
+fn a_git_junction_is_a_linked_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    repo(&store);
+    let work = dir.path().join("work");
+    fs::create_dir_all(work.join("sub")).unwrap();
+    repo(&work.join("sub").join("inner"));
+    let out = Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(work.join(".git"))
+        .arg(store.join(".git"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    let scan = scan_folder(dir.path());
+    let kinds: Vec<(String, RepoKind)> = scan
+        .repos
+        .iter()
+        .map(|r| (r.name.clone(), r.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            ("store".to_string(), RepoKind::Main),
+            ("work".to_string(), RepoKind::Linked)
+        ]
+    );
+}

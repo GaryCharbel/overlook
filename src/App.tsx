@@ -23,13 +23,12 @@ export default function App({
   const [route, setRoute] = useState<Route>(initialRoute);
 
   // After switching screens (not on first load), move focus to the new
-  // screen's title: the button that switched may no longer exist.
-  const firstRender = useRef(true);
+  // screen's title: the button that switched may no longer exist. Compared
+  // with the previous route, so StrictMode's double effects don't trigger it.
+  const prevRoute = useRef(route);
   useEffect(() => {
-    if (firstRender.current) {
-      firstRender.current = false;
-      return;
-    }
+    if (prevRoute.current === route) return;
+    prevRoute.current = route;
     document.querySelector<HTMLElement>("#main h1")?.focus();
   }, [route]);
   return (
