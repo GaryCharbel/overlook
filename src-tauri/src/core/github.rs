@@ -17,7 +17,9 @@ impl GithubRepo {
     }
 }
 
-fn valid_part(s: &str) -> bool {
+/// An owner or repository name part Overlook accepts (shared with the
+/// pull request link rule, so links it builds always pass it).
+pub(crate) fn valid_part(s: &str) -> bool {
     !s.is_empty()
         && s != "."
         && s != ".."

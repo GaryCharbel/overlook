@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pull-open"
+description = "Enables the pull_open command without any pre-configured scope."
+commands.allow = ["pull_open"]
+
+[[permission]]
+identifier = "deny-pull-open"
+description = "Denies the pull_open command without any pre-configured scope."
+commands.deny = ["pull_open"]

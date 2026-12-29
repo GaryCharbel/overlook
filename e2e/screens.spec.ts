@@ -226,6 +226,7 @@ async function open(
               checkedAt: 1767000000,
             });
           }
+          if (cmd === "pull_open") return Promise.resolve(null);
           if (cmd !== "tools_status") return Promise.reject(`unexpected command ${cmd}`);
           return reply === "never"
             ? new Promise(() => {})
@@ -458,6 +459,14 @@ test("keyboard: the Pull requests screen", async ({ page }) => {
   for (const name of ["Pull requests", "Refresh", "Mine"]) expect(reached).toContain(name);
   expect(reached.some((n) => n === "INPUT" || n.includes("Search"))).toBe(true);
   expect(reached.some((n) => n.startsWith("About Blocked"))).toBe(true);
+  expect(reached.some((n) => n.includes("(opens on GitHub)"))).toBe(true);
+});
+
+test("pulls: a title opens the pull request on GitHub", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "pulls" });
+  await page.getByRole("button", { name: /^Document spacing tokens/ }).click();
+  const calls = () => page.evaluate(() => (window as unknown as { __calls: string[] }).__calls);
+  await expect.poll(calls).toContain("pull_open");
 });
 
 test("folders: empty state", async ({ page }) => {

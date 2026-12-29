@@ -11,7 +11,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::core::discovery::RepoKind;
 use crate::core::github::{GithubRepo, PrSummary};
-use crate::core::pulls::PullRequest;
+use crate::core::pulls::{PullRequest, is_pull_url};
 use crate::core::status::{Head, Upstream};
 use crate::sources::discovery::scan_folders;
 use crate::sources::github::{GithubReading, read_github_all};
@@ -454,4 +454,25 @@ pub async fn tools_status(runner: State<'_, SharedRunner>) -> Result<ToolsReport
     tauri::async_runtime::spawn_blocking(move || check_tools(runner.as_ref(), now_unix()))
         .await
         .map_err(|e| format!("The tools check stopped unexpectedly ({e}). Press Check again."))
+}
+
+/// Opens a pull request's page on GitHub in the default browser. Only exact
+/// github.com pull request links are opened (`core::pulls::is_pull_url`);
+/// the webview has no other way to open anything.
+#[tauri::command]
+pub async fn pull_open(url: String, app: tauri::AppHandle) -> Result<(), CommandError> {
+    use tauri_plugin_opener::OpenerExt;
+    if !is_pull_url(&url) {
+        return Err(CommandError {
+            title: "That isn't a GitHub pull request link, so Overlook didn't open it".into(),
+            action: "This is a bug in Overlook. Restart the app; if it keeps happening, report it."
+                .into(),
+        });
+    }
+    app.opener()
+        .open_url(&url, None::<&str>)
+        .map_err(|e| CommandError {
+            title: format!("Windows couldn't open the browser ({e})"),
+            action: "Check that a default browser is set in Windows Settings > Apps > Default apps, then try again.".into(),
+        })
 }

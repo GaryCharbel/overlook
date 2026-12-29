@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::github::{CheckJson, GithubRepo, PR_LIMIT, PrSummary, Verdict, verdict};
+use super::github::{CheckJson, GithubRepo, PR_LIMIT, PrSummary, Verdict, valid_part, verdict};
 
 /// The fields asked of `gh pr list --json`.
 pub const PR_FIELDS: &str = "number,title,headRefName,baseRefName,author,isDraft,\
@@ -356,6 +356,27 @@ pub fn parse_pulls(stdout: &str, repo: &GithubRepo) -> Result<PullList, String> 
         })
         .collect();
     Ok(PullList { prs, more })
+}
+
+/// Whether `url` is exactly a github.com pull request page,
+/// `https://github.com/<owner>/<name>/pull/<number>`, and nothing else: no
+/// other host, scheme, port, user part, query, fragment or extra path. The
+/// only links Overlook opens in the browser.
+pub fn is_pull_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://github.com/") else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    matches!(
+        parts.as_slice(),
+        [owner, name, "pull", number]
+            if valid_part(owner)
+                && valid_part(name)
+                && !number.is_empty()
+                && number.len() <= 12
+                && number.chars().all(|c| c.is_ascii_digit())
+                && !number.starts_with('0')
+    )
 }
 
 /// The counts shown on a repository card, from the same reading.
@@ -710,6 +731,49 @@ mod tests {
         ));
         assert_eq!(pr.blockers, vec![Blocker::BlockedByRules]);
         assert_eq!(pr.state, PrState::Blocked);
+    }
+
+    #[test]
+    fn only_github_pull_request_pages_are_openable() {
+        assert!(is_pull_url("https://github.com/octo-org/app/pull/7"));
+        assert!(is_pull_url(
+            "https://github.com/octo-org/sample.repo/pull/123"
+        ));
+        // Names GitHub allows, like an organisation's .github repository.
+        assert!(is_pull_url("https://github.com/octo-org/.github/pull/2"));
+        // Every link the rules build passes.
+        assert!(is_pull_url(&one("").url));
+        for bad in [
+            "http://github.com/octo-org/app/pull/7",
+            "https://github.com.evil.example/octo-org/app/pull/7",
+            "https://evil.example/https://github.com/octo-org/app/pull/7",
+            "https://github.com@evil.example/octo-org/app/pull/7",
+            "https://github.com:8443/octo-org/app/pull/7",
+            "https://github.com/octo-org/app/pull/7?x=1",
+            "https://github.com/octo-org/app/pull/7#top",
+            "https://github.com/octo-org/app/pull/7/files",
+            "https://github.com/octo-org/app/pull/",
+            "https://github.com/octo-org/app/pull/07",
+            "https://github.com/octo-org/app/pull/7x",
+            "https://github.com/octo-org/app/issues/7",
+            "https://github.com/../app/pull/7",
+            "https://github.com/octo org/app/pull/7",
+            "https://github.com/octo-org/app/pull/7\n",
+            "https://GitHub.com/octo-org/app/pull/7",
+            "https://github.com\\evil.example/octo-org/app/pull/7",
+            "https://github.com/octo-org/%2e%2e/pull/7",
+            "https://github.com/octo-org%2Fapp/pull/7",
+            "https://github.com/octo-org/app/pull/\u{ff17}",
+            "https://github.com/oct\u{043e}-org/app/pull/7",
+            "https://github.com/octo-org/app/pull/7 ",
+            "https://github.com/octo-org/app/pull/7\r",
+            "https://github.com/octo-org/app/pull/1234567890123",
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "",
+        ] {
+            assert!(!is_pull_url(bad), "{bad}");
+        }
     }
 
     fn summary(json: &str) -> PrSummary {
