@@ -1,12 +1,110 @@
 # Overlook
 
-A small, read-only Windows dashboard for your Git repositories: which branches
-live only on this PC, only on GitHub or on both, which are merged, and what is
-blocking each pull request.
+[![CI](https://github.com/GaryCharbel/overlook/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/GaryCharbel/overlook/actions/workflows/ci.yml)
+[![Status: in development](https://img.shields.io/badge/status-in%20development-FFB224)](#roadmap)
+[![Windows only](https://img.shields.io/badge/platform-Windows-0E121E)](#build-it)
+[![Read-only](https://img.shields.io/badge/repositories-read%20only-34D399)](#what-it-promises)
+[![License: MIT](https://img.shields.io/badge/license-MIT-B3BAD0)](LICENSE)
 
-Overlook never changes a repository. It reads with the `git` you already have
-installed and your existing GitHub CLI (`gh`) sign-in.
+A small Windows dashboard that shows the state of your Git repositories at a glance: which branches live **only on this PC**, **only on GitHub** or **on both**, which are already **merged**, and **what is blocking each pull request**, for every repository at once. It is not a Git client. You keep committing and pushing with the tools you already use; Overlook only looks.
 
-Status: early development.
+<p align="center">
+  <img src="docs/img/setup-dark.png" alt="Overlook's Setup screen in the dark theme: Git, the GitHub CLI and the GitHub sign-in, each marked Working with a green chip" width="100%">
+</p>
 
-Licence: MIT.
+<p align="center"><b>In development: nothing to install yet.</b> · The foundation is done (the Setup screen above, shown with sample data). Repositories, pull requests, branches and the commit graph arrive one at a time.</p>
+
+## What it will do
+
+| | Screen | What it shows |
+|:-:|---|---|
+| 1 | **Repositories** | One card per repository under the folders you choose: current branch, uncommitted changes, open pull requests and failing checks |
+| 2 | **Pull requests** | Title, branch, checks (passed, running, failed), conflicts, and in plain words what is blocking each one |
+| 3 | **Branches** | A table labelled **this PC**, **GitHub** or **both**; merged or not; commits ahead of and behind your working branch; last commit; open in another worktree. Search, filters and sorting |
+| 4 | **Commit graph** | Coloured lines for recent history, with branch names |
+
+The **Setup** screen is already here: it checks that Git and the GitHub CLI are installed and signed in, and tells you exactly what to do when something is missing.
+
+## Why
+
+Most Git apps are built for making changes, so the questions you have before changing anything get buried:
+
+- **Where does this branch live?** On this PC, on GitHub, or both, and is either side ahead?
+- **Can I delete it?** Is it merged into the branch you work on, and has it reached `main`?
+- **Why isn't this pull request merging?** Failing checks, a conflict, a missing review, a draft.
+
+## What it promises
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**👁️ It never changes a repository**<br>
+No checkout, commit, merge, push, stash or delete. Every command goes through a strict allowlist of read-only Git and GitHub CLI calls, checked before anything starts; anything else is refused. Fetching (which updates remote branches) will only ever happen when you press its button.
+
+**🤝 It doesn't get in the way**<br>
+Other tools can work in the same folders. Reads take no optional locks (`GIT_OPTIONAL_LOCKS=0`), never start a file-watching daemon, and never look outside the folder they were given.
+
+</td>
+<td width="50%" valign="top">
+
+**🔑 It never touches your token**<br>
+It uses your existing GitHub CLI sign-in. It never reads, stores or shows a token, and strips credentials out of any URL Git or GitHub prints.
+
+**❔ Unknown never looks fine**<br>
+When data is old, or couldn't be read, it says so. Offline is shown as unknown, not as working, and every problem comes with what to do about it.
+
+</td>
+</tr>
+</table>
+
+## How it works
+
+```mermaid
+flowchart LR
+    UI[Screens<br/>React + TypeScript] -- "a few named commands" --> CMD[Tauri commands]
+    CMD --> SRC[Sources<br/>readers, settings]
+    SRC --> RUN[Runner]
+    RUN -- "checked by" --> POL[Read-only policy]
+    RUN --> GIT[(git)]
+    RUN --> GH[(GitHub CLI)]
+    SRC --> CORE[Core<br/>pure parsers and rules]
+```
+
+- **Core** is pure Rust: the read-only policy, credential stripping, and parsers for what Git and the GitHub CLI print. The branch and pull-request rules will live here too. No processes, no files, fully unit-tested.
+- **Sources** are the only place a process starts or a file is read. The runner is tested against temporary repositories the tests create, never real ones; readers are tested with a fake runner.
+- **The window can call only a short list of commands**, each one listed and granted on purpose. It cannot start processes or touch files itself.
+- **Screens** never parse Git output; they get typed data and show loading, empty and error states for every view.
+
+Built with [Tauri 2](https://tauri.app/), Rust, React, TypeScript, TanStack Query, Vitest and Playwright.
+
+## Build it
+
+Needs Windows 10 or 11, [Git for Windows](https://git-scm.com/), the [GitHub CLI](https://cli.github.com/) (signed in with `gh auth login`), Node 22+, and Rust with the Visual Studio C++ build tools. The repository pins the Rust version.
+
+```bash
+npm ci
+npm run tauri dev        # run the app
+npm run check            # everything CI runs: policy, format, lint, types, Rust and UI tests, screens
+```
+
+## Roadmap
+
+Built one part at a time: a part ships only when it is finished, reviewed and tested.
+
+| | Milestone | What it covers |
+|:-:|---|---|
+| ✅ | **M0 · Foundation** | Project, read-only command runner, tools check, app shell, dark and light themes, the Setup screen |
+| 🗓️ | **M1 · Repositories** | Find repositories under your folders, local status, repository cards, GitHub counts |
+| 🗓️ | **M2 · Pull requests** | Pull requests and checks, and what blocks each one |
+| 🗓️ | **M3 · Branches** | The branch table with search, filters and sorting, and the fetch button |
+| 🗓️ | **M4 · Commit graph** | Coloured history lines with branch names |
+
+### Later
+
+- Actions such as deleting merged branches, always confirmed and restorable.
+- Notifications, and a landing queue: what is merging and what is next.
+
+## About the pictures
+
+Screenshots are rendered by the Playwright tests in [`e2e/`](e2e/) from made-up sample data, never from real repositories or accounts.
