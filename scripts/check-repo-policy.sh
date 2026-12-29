@@ -1,32 +1,41 @@
 #!/usr/bin/env bash
 # Public-repository rules (master-prompt §0): only README.md may be tracked as
 # Markdown, no AI-tool attribution in commit messages, and no private names.
-# Private names live in the untracked file .policy-names (one per line).
+# Private names live in the untracked file .policy-names (one per line), so
+# that part runs locally only; CI checks the rest.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail=0
 
-md=$(git ls-files '*.md' '**/*.md' | grep -v '^README\.md$' || true)
+md=$(git ls-files | grep -iE '\.(md|mdx|markdown)$' | grep -v '^README\.md$' || true)
 if [[ -n "$md" ]]; then
   echo "✖ Markdown files other than README.md are tracked (keep them local):" >&2
   echo "$md" >&2
   fail=1
 fi
 
-base=$(git merge-base HEAD origin/main 2>/dev/null || git rev-list --max-parents=0 HEAD | tail -1)
-if git log --format='%B' "$base"..HEAD | grep -iqE 'co-authored-by|generated with|claude|chatgpt|copilot'; then
+# Commits on this branch; with no origin/main yet, every commit.
+if base=$(git merge-base HEAD origin/main 2>/dev/null); then
+  msgs=$(git log --format='%B' "$base"..HEAD)
+else
+  msgs=$(git log --format='%B' HEAD)
+fi
+if grep -iqE 'co-authored-by|generated with|\b(claude|chatgpt|copilot|anthropic|openai)\b' <<<"$msgs"; then
   echo "✖ A commit message on this branch mentions an AI tool or has a Co-Authored-By trailer." >&2
   fail=1
 fi
 
 if [[ -f .policy-names ]]; then
-  while IFS= read -r name; do
+  while IFS= read -r name || [[ -n "$name" ]]; do
+    name=${name%$'\r'}
     [[ -z "$name" || "$name" == \#* ]] && continue
-    if git grep -I -i -q -F -- "$name" -- . ':!package-lock.json' ':!src-tauri/Cargo.lock'; then
-      echo "✖ A private name from .policy-names appears in tracked files: $(git grep -I -i -l -F -- "$name" | head -3 | tr '\n' ' ')" >&2
+    hits=$(git grep -I -i -l -F -- "$name" -- . ':!package-lock.json' ':!src-tauri/Cargo.lock' || true)
+    if [[ -n "$hits" ]]; then
+      echo "✖ A private name from .policy-names appears in tracked files: $(head -3 <<<"$hits" | tr '\n' ' ')" >&2
       fail=1
     fi
-    if git log --format='%B' "$base"..HEAD | grep -i -q -F -- "$name"; then
+    # Git Bash's grep aborts on -i with -F, so compare lower-cased text.
+    if grep -qF -- "${name,,}" <<<"${msgs,,}"; then
       echo "✖ A private name from .policy-names appears in a commit message on this branch." >&2
       fail=1
     fi
