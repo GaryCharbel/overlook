@@ -8,6 +8,7 @@ fn main() {
             "folders_add",
             "folders_remove",
             "repos_discover",
+            "repos_status",
         ]),
     ))
     .expect("tauri build script failed");

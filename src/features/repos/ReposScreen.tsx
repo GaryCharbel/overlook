@@ -1,5 +1,8 @@
 import { FolderGit2, FolderSearch, RefreshCw, Settings2 } from "lucide-react";
-import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { useRepoStatus } from "../../api/status";
+import { RepoStatusLine } from "./RepoStatusLine";
 import { CoreError } from "../../api/core";
 import { useRepos, type RepoEntry } from "../../api/repos";
 import {
@@ -32,9 +35,17 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
   const scanAgain = () => {
     if (isFetching) return;
     setUserScan(true);
+    void client.invalidateQueries({ queryKey: ["status"] });
     void refetch().finally(() => setUserScan(false));
   };
   const count = data?.repos.length ?? 0;
+  const client = useQueryClient();
+  const paths = useMemo(() => data?.repos.map((r) => r.path) ?? [], [data]);
+  const status = useRepoStatus(paths);
+  const readings = useMemo(
+    () => new Map(status.data?.repos.map((r) => [r.path, r.reading]) ?? []),
+    [status.data],
+  );
 
   return (
     <>
@@ -95,7 +106,11 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
                 in {data.folders} {data.folders === 1 ? "folder" : "folders"}
               </span>
             </p>
-            <span className="checked-at">Scanned at {formatClock(data.scannedAt)}</span>
+            <span className="checked-at">
+              {status.data
+                ? `Status checked at ${formatClock(status.data.checkedAt)}`
+                : `Scanned at ${formatClock(data.scannedAt)}`}
+            </span>
           </div>
 
           {(data.problems.length > 0 || data.truncated.length > 0) && (
@@ -158,6 +173,18 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
                     )}
                   </div>
                   <p className="repo-path">{r.path}</p>
+                  <RepoStatusLine
+                    reading={
+                      readings.get(r.path) ??
+                      (status.error
+                        ? {
+                            state: "failed",
+                            title: status.error.message,
+                            action: "Press Scan again.",
+                          }
+                        : undefined)
+                    }
+                  />
                 </li>
               ))}
             </ul>

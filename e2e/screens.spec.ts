@@ -52,6 +52,52 @@ const SAMPLE_REPOS = {
   scannedAt: 1767000000,
 };
 
+const st = (over: object) => ({
+  head: { kind: "branch", name: "main", oid: "0123456789abcdef0123456789abcdef01234567" },
+  upstream: { name: "origin/main", ahead: 0, behind: 0, gone: false },
+  staged: 0,
+  unstaged: 0,
+  untrackedItems: 0,
+  conflicted: 0,
+  stashes: 0,
+  reliable: true,
+  ...over,
+});
+const SAMPLE_STATUS_BY_NAME: Record<string, object> = {
+  "api-gateway": { state: "ok", status: st({}) },
+  "design-system": {
+    state: "ok",
+    status: st({
+      head: { kind: "branch", name: "feature/tokens", oid: "1".repeat(40) },
+      upstream: { name: "origin/feature/tokens", ahead: 2, behind: 1, gone: false },
+      unstaged: 3,
+      untrackedItems: 1,
+    }),
+  },
+  "design-system-feature-a-very-long-worktree-folder-name": {
+    state: "ok",
+    status: st({
+      head: { kind: "branch", name: "fix/old-button", oid: "2".repeat(40) },
+      upstream: { name: "origin/fix/old-button", ahead: null, behind: null, gone: true },
+    }),
+  },
+  "mobile-app": {
+    state: "ok",
+    status: st({
+      head: { kind: "branch", name: "spike/offline-mode", oid: "3".repeat(40) },
+      upstream: null,
+      stashes: 1,
+    }),
+  },
+  notes: { state: "ok", status: st({ conflicted: 2, staged: 1 }) },
+  website: {
+    state: "failed",
+    title: "Git won't read this repository because another Windows user owns the folder",
+    action:
+      "If you trust it, run `git config --global --add safe.directory <this folder>` in a terminal, then press Scan again.",
+  },
+};
+
 async function open(
   page: Page,
   reply: Reply,
@@ -64,7 +110,7 @@ async function open(
   } = {},
 ) {
   await page.addInitScript(
-    ({ reply, theme, folders, repos }) => {
+    ({ reply, theme, folders, repos, statusByName }) => {
       if (!localStorage.getItem("overlook.theme")) localStorage.setItem("overlook.theme", theme);
       const w = window as unknown as Record<string, unknown>;
       w.__calls = [];
@@ -73,6 +119,13 @@ async function open(
           (w.__calls as string[]).push(cmd);
           if (cmd === "folders_list") return Promise.resolve(folders);
           if (cmd === "repos_discover") return Promise.resolve(repos);
+          if (cmd === "repos_status") {
+            const list = (repos as { repos: { path: string; name: string }[] }).repos;
+            return Promise.resolve({
+              repos: list.map((r) => ({ path: r.path, reading: statusByName[r.name] })),
+              checkedAt: 1767000000,
+            });
+          }
           if (cmd !== "tools_status") return Promise.reject(`unexpected command ${cmd}`);
           return reply === "never"
             ? new Promise(() => {})
@@ -88,6 +141,7 @@ async function open(
       theme: opts.theme ?? "dark",
       folders: opts.folders ?? SAMPLE_FOLDERS,
       repos: opts.repos ?? SAMPLE_REPOS,
+      statusByName: SAMPLE_STATUS_BY_NAME,
     },
   );
   if (opts.text) {
@@ -147,7 +201,12 @@ test("setup: all working, dark", async ({ page }) => {
   await expect(page.getByText("Signed in as octo-sample")).toBeVisible();
   await expectNoOverflow(page);
   const calls = await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls);
-  expect([...new Set(calls)].sort()).toEqual(["folders_list", "repos_discover", "tools_status"]);
+  expect([...new Set(calls)].sort()).toEqual([
+    "folders_list",
+    "repos_discover",
+    "repos_status",
+    "tools_status",
+  ]);
   await page.screenshot(shot("setup-dark"));
 });
 
@@ -158,12 +217,18 @@ test("setup: all working, light", async ({ page }) => {
   await page.screenshot(shot("setup-light"));
 });
 
-test("repos: list", async ({ page }) => {
+test("repos: list with status", async ({ page }) => {
   await open(page, { ok: ALL_GOOD }, { screen: "repos" });
   await expect(page.getByRole("heading", { name: "website" })).toBeVisible();
+  await expect(page.getByText("Upstream deleted")).toBeVisible();
+  await expect(page.getByText("Only on this PC")).toBeVisible();
   await expect(page.locator(".tag", { hasText: "Worktree" })).toBeVisible();
   await expectNoOverflow(page);
   await page.screenshot(shot("repos-list"));
+  await expect(page.getByText("2 conflicts")).toBeVisible();
+  await expect(page.getByText("Can't read")).toBeVisible();
+  await page.locator(".content").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await page.screenshot(shot("repos-list-bottom"));
 });
 
 test("repos: light", async ({ page }) => {

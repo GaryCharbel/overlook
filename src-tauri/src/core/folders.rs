@@ -93,6 +93,15 @@ pub fn add(folders: &[PathBuf], path: &Path) -> Result<Added, FolderError> {
     })
 }
 
+/// True when `path` is one of `folders` or inside one (case-insensitive,
+/// after normalising). Used to refuse reading anything outside the list.
+pub fn covers(folders: &[PathBuf], path: &Path) -> bool {
+    let path = normalize(path);
+    folders
+        .iter()
+        .any(|f| key(f) == key(&path) || is_inside(&path, f))
+}
+
 /// Removes `path` (compared case-insensitively). Removing something not in
 /// the list changes nothing.
 pub fn remove(folders: &[PathBuf], path: &Path) -> Vec<PathBuf> {
@@ -194,6 +203,16 @@ mod tests {
             Err(FolderError::Inside { .. })
         ));
         assert!(add(&share, &p(r"\\server\other")).is_ok());
+    }
+
+    #[test]
+    fn covers_the_folders_and_what_is_inside_them() {
+        let list = vec![p(r"C:\Users\Sample\Desktop")];
+        assert!(covers(&list, &p(r"C:\Users\Sample\Desktop")));
+        assert!(covers(&list, &p(r"c:\users\sample\desktop\app")));
+        assert!(!covers(&list, &p(r"C:\Users\Sample\Desktop2\app")));
+        assert!(!covers(&list, &p(r"C:\Users\Sample\Desktop\..\Secret")));
+        assert!(!covers(&[], &p(r"C:\x")));
     }
 
     #[test]

@@ -10,11 +10,14 @@ use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::core::discovery::RepoKind;
+use crate::core::folders::covers;
+use crate::core::status::{Head, Upstream};
 use crate::sources::discovery::scan_folders;
 use crate::sources::runner::Runner;
 use crate::sources::settings::{
     FolderState, Settings, SettingsError, SettingsStore, folder_states,
 };
+use crate::sources::status::{Reading, read_statuses};
 use crate::sources::tools::{ToolsReport, check_tools};
 
 pub type SharedRunner = Arc<dyn Runner>;
@@ -240,6 +243,99 @@ pub async fn repos_discover(
     })
     .await
     .map_err(|e| stopped("Looking for repositories", e))?
+}
+
+/// One repository's working state, for the UI. Only counts: no file names.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusSummary {
+    pub head: Head,
+    pub upstream: Option<Upstream>,
+    pub staged: u32,
+    pub unstaged: u32,
+    pub untracked_items: u32,
+    pub conflicted: u32,
+    pub stashes: u32,
+    /// False when git printed something Overlook didn't understand: the
+    /// counts may be wrong and are shown as unreliable.
+    pub reliable: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum StatusReading {
+    Ok { status: StatusSummary },
+    Failed { title: String, action: String },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoStatus {
+    pub path: String,
+    pub reading: StatusReading,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusResult {
+    pub repos: Vec<RepoStatus>,
+    /// Unix seconds.
+    pub checked_at: u64,
+}
+
+/// Reads branch, upstream and change counts for the given repositories.
+/// Paths outside the chosen folders are refused without running git.
+#[tauri::command]
+pub async fn repos_status(
+    paths: Vec<String>,
+    store: State<'_, SharedSettings>,
+    runner: State<'_, SharedRunner>,
+) -> Result<StatusResult, CommandError> {
+    let store = Arc::clone(&store);
+    let runner = Arc::clone(&runner);
+    tauri::async_runtime::spawn_blocking(move || {
+        let folders = store.load()?.folders;
+        let (allowed, refused): (Vec<PathBuf>, Vec<PathBuf>) = paths
+            .iter()
+            .map(PathBuf::from)
+            .partition(|p| covers(&folders, p));
+        let readings = read_statuses(runner.as_ref(), &allowed);
+        let mut repos: Vec<RepoStatus> = allowed
+            .iter()
+            .zip(readings)
+            .map(|(p, r)| RepoStatus {
+                path: p.display().to_string(),
+                reading: match r {
+                    Reading::Ok(s) => StatusReading::Ok {
+                        status: StatusSummary {
+                            reliable: s.is_reliable(),
+                            head: s.head,
+                            upstream: s.upstream,
+                            staged: s.staged,
+                            unstaged: s.unstaged,
+                            untracked_items: s.untracked_items,
+                            conflicted: s.conflicted,
+                            stashes: s.stashes,
+                        },
+                    },
+                    Reading::Failed { title, action } => StatusReading::Failed { title, action },
+                },
+            })
+            .collect();
+        repos.extend(refused.iter().map(|p| RepoStatus {
+            path: p.display().to_string(),
+            reading: StatusReading::Failed {
+                title: "This folder isn't in your folder list any more".into(),
+                action: "Press Scan again to update the list.".into(),
+            },
+        }));
+        Ok(StatusResult {
+            repos,
+            checked_at: now_unix(),
+        })
+    })
+    .await
+    .map_err(|e| stopped("Reading repository status", e))?
 }
 
 /// Checks git, gh and the gh sign-in. Runs off the UI thread.
