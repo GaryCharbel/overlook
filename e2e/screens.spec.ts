@@ -27,7 +27,14 @@ type Reply = { ok: unknown } | { err: string } | "never";
 
 async function open(page: Page, reply: Reply, opts: { theme?: string; text?: string } = {}) {
   await page.addInitScript(
-    ({ reply, theme }) => {
+    ({ reply, theme, text }) => {
+      // Text size is set before the app renders, as Windows text scaling would.
+      // "interactive" fires after parsing and before the module script runs.
+      if (text) {
+        document.addEventListener("readystatechange", () => {
+          if (document.readyState === "interactive") document.documentElement.style.fontSize = text;
+        });
+      }
       if (!localStorage.getItem("overlook.theme")) localStorage.setItem("overlook.theme", theme);
       const w = window as unknown as Record<string, unknown>;
       w.__calls = [];
@@ -44,16 +51,9 @@ async function open(page: Page, reply: Reply, opts: { theme?: string; text?: str
         transformCallback: () => 0,
       };
     },
-    { reply, theme: opts.theme ?? "dark" },
+    { reply, theme: opts.theme ?? "dark", text: opts.text ?? "" },
   );
   await page.goto("/");
-  if (opts.text) {
-    await page.addStyleTag({ content: `html { font-size: ${opts.text}; }` });
-    // Let layout settle after the root font size changes.
-    await page.evaluate(
-      () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
-    );
-  }
 }
 
 /**
