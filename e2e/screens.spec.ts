@@ -179,7 +179,7 @@ const SAMPLE_GITHUB_BY_NAME: Record<string, object> = {
   notes: {
     state: "failed",
     title: "Couldn't reach GitHub",
-    action: "Check your connection; Overlook tries again in a few minutes, or press Scan again.",
+    action: "Check your connection; Overlook tries again in a few minutes, or press F5 to refresh.",
     offline: true,
   },
   website: pr(1, 0, 0, 0, [
