@@ -154,3 +154,78 @@ fn slow_commands_time_out() {
         "{err:?}"
     );
 }
+
+/// Review finding: a token in a remote URL was printed as is.
+#[test]
+fn tokens_in_remote_urls_are_never_returned() {
+    let repo = repo_with_one_commit();
+    setup_git(
+        repo.path(),
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://ghp_FAKE0123@github.com/o/r.git",
+        ],
+    );
+    let runner = SystemRunner::default();
+    for args in [
+        &["remote", "-v"][..],
+        &["remote", "get-url", "origin"],
+        &["config", "--get", "remote.origin.url"],
+    ] {
+        let out = runner.run(Tool::Git, Some(repo.path()), args).unwrap();
+        assert!(out.success(), "{args:?}: {}", out.stderr);
+        assert!(
+            !out.stdout.contains("ghp_FAKE0123"),
+            "{args:?}: {}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains("https://github.com/o/r.git"),
+            "{}",
+            out.stdout
+        );
+    }
+}
+
+/// A plain folder inside a repository must not report the outer repository.
+#[test]
+fn never_looks_above_the_given_folder() {
+    let repo = repo_with_one_commit();
+    let inner = repo.path().join("not-a-repo");
+    fs::create_dir(&inner).unwrap();
+    let out = SystemRunner::default()
+        .run(Tool::Git, Some(&inner), &["rev-parse", "--show-toplevel"])
+        .unwrap();
+    assert!(!out.success(), "found the outer repo: {}", out.stdout);
+}
+
+#[test]
+fn git_reads_need_a_folder() {
+    let err = SystemRunner::default()
+        .run(Tool::Git, None, &["status", "--porcelain=v2"])
+        .unwrap_err();
+    assert_eq!(err, RunError::NoFolder);
+}
+
+/// A repository that turns on fsmonitor must not get a daemon started or
+/// its .git written by a status read.
+#[test]
+fn repository_fsmonitor_setting_is_ignored() {
+    let repo = repo_with_one_commit();
+    setup_git(repo.path(), &["config", "core.fsmonitor", "true"]);
+    setup_git(repo.path(), &["config", "core.untrackedCache", "true"]);
+    let index = repo.path().join(".git").join("index");
+    let before = fs::read(&index).unwrap();
+    let out = SystemRunner::default()
+        .run(Tool::Git, Some(repo.path()), &["status", "--porcelain=v2"])
+        .unwrap();
+    assert!(out.success(), "{}", out.stderr);
+    assert_eq!(fs::read(&index).unwrap(), before);
+    // Git creates this folder when it starts the fsmonitor daemon.
+    assert!(
+        !repo.path().join(".git").join("fsmonitor--daemon").exists(),
+        "the fsmonitor daemon was started"
+    );
+}

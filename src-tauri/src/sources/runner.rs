@@ -2,15 +2,52 @@
 //!
 //! Every command is checked by [`crate::core::policy`] before it starts.
 //! Reads never take optional locks (`GIT_OPTIONAL_LOCKS=0`), never prompt,
-//! never open a console window, and are killed after a timeout.
+//! never start fsmonitor, never look above the given folder for a
+//! repository, never open a console window, and are killed after a timeout.
+//! Credentials embedded in URLs are removed from everything they print.
 
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::core::policy::{self, Refusal, Tool};
+use crate::core::redact::redact_url_credentials;
+
+/// Environment variables that could point git at another repository or
+/// config, run a program, or prompt. Removed from every child.
+const SCRUBBED_ENV: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+    "GIT_CONFIG",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+    "GIT_EDITOR",
+    "GIT_SEQUENCE_EDITOR",
+    "GIT_TRACE",
+    "GIT_TRACE2",
+    "GIT_TRACE2_EVENT",
+    "GIT_TRACE2_PERF",
+    "GIT_EXEC_PATH",
+];
+
+/// How long to wait for the output pipes after the process exits. A
+/// grandchild that keeps a pipe open must not hang the reader.
+const DRAIN_GRACE: Duration = Duration::from_secs(2);
 
 /// What a finished process printed. A non-zero exit is not an error here:
 /// readers decide what an exit code means for them.
@@ -37,6 +74,8 @@ pub enum RunError {
     TimedOut { tool: Tool, after: Duration },
     #[error("{tool} could not be started: {message}")]
     Io { tool: Tool, message: String },
+    #[error("git needs a repository folder to run in")]
+    NoFolder,
 }
 
 /// Runs commands. Readers take `&dyn Runner` so tests can fake gh.
@@ -79,14 +118,32 @@ impl SystemRunner {
         let mut cmd = match tool {
             Tool::Git => {
                 let mut c = Command::new(&self.git_program);
-                // Fixed prefix: plain, unquoted output. Not checked by the
-                // policy because it is always the same and only reads config.
-                c.args(["-c", "color.ui=never", "-c", "core.quotePath=false"]);
+                // Fixed prefix, not checked by the policy because it is always
+                // the same: plain unquoted output, and no repository setting
+                // that starts a program or writes (fsmonitor daemon,
+                // untracked cache, ext:: transport).
+                c.args([
+                    "-c",
+                    "color.ui=never",
+                    "-c",
+                    "core.quotePath=false",
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-c",
+                    "core.untrackedCache=false",
+                    "-c",
+                    "protocol.ext.allow=never",
+                ]);
                 c.env("GIT_OPTIONAL_LOCKS", "0")
                     .env("GIT_TERMINAL_PROMPT", "0")
+                    .env("GCM_INTERACTIVE", "never")
                     .env("GIT_PAGER", "cat")
                     .env("LC_ALL", "C")
                     .env("LANG", "C");
+                // Never discover a repository above the folder we were given.
+                if let Some(parent) = cwd.and_then(Path::parent) {
+                    c.env("GIT_CEILING_DIRECTORIES", parent);
+                }
                 c
             }
             Tool::Gh => {
@@ -99,6 +156,9 @@ impl SystemRunner {
                 c
             }
         };
+        for var in SCRUBBED_ENV {
+            cmd.env_remove(var);
+        }
         cmd.args(args)
             .env("PAGER", "cat")
             .stdin(Stdio::null())
@@ -120,6 +180,9 @@ impl SystemRunner {
 impl Runner for SystemRunner {
     fn run(&self, tool: Tool, cwd: Option<&Path>, args: &[&str]) -> Result<Output, RunError> {
         policy::check(tool, args)?;
+        if tool == Tool::Git && cwd.is_none() && args != ["--version"] {
+            return Err(RunError::NoFolder);
+        }
         let child = self.command(tool, cwd, args).spawn().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 RunError::NotInstalled(tool)
@@ -134,12 +197,14 @@ impl Runner for SystemRunner {
     }
 }
 
-fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<String> {
+fn drain(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<String> {
+    let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = pipe.read_to_end(&mut buf);
-        String::from_utf8_lossy(&buf).into_owned()
-    })
+        let _ = tx.send(redact_url_credentials(&String::from_utf8_lossy(&buf)));
+    });
+    rx
 }
 
 fn wait_with_timeout(tool: Tool, mut child: Child, timeout: Duration) -> Result<Output, RunError> {
@@ -168,8 +233,15 @@ fn wait_with_timeout(tool: Tool, mut child: Child, timeout: Duration) -> Result<
             }
         }
     };
-    let join = |h: Option<thread::JoinHandle<String>>| {
-        h.map(|h| h.join().unwrap_or_default()).unwrap_or_default()
+    // Bounded: if a grandchild still holds a pipe, take what's there later
+    // rather than hang (the reader thread ends when the grandchild does).
+    let deadline = Instant::now() + DRAIN_GRACE;
+    let join = |rx: Option<mpsc::Receiver<String>>| {
+        rx.and_then(|rx| {
+            rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .ok()
+        })
+        .unwrap_or_default()
     };
     Ok(Output {
         code: status.code(),
