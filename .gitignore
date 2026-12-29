@@ -29,3 +29,6 @@ Thumbs.db
 *.env
 *.local.json
 .policy-names
+
+# Local agent tooling and worktrees
+.claude/
