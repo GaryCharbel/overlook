@@ -523,8 +523,8 @@ describe("GitHub on the cards", () => {
     });
     expect(githubFn).toHaveBeenCalledWith("repos_github", { paths: ["C:\\Sample\\app"] });
     expect(screen.getByText("3 open PRs")).toBeTruthy();
-    expect(screen.getByText("1 failing")).toBeTruthy();
-    expect(screen.getByText("1 running")).toBeTruthy();
+    expect(screen.getByText("1 PR failing")).toBeTruthy();
+    expect(screen.getByText("1 PR running")).toBeTruthy();
   });
 
   it("says when there's nothing open, or the repo isn't on GitHub", async () => {
@@ -564,5 +564,15 @@ describe("GitHub on the cards", () => {
     expect(await screen.findByText(/Couldn't refresh GitHub data/)).toBeTruthy();
     expect(screen.getByText(/Showing data from/)).toBeTruthy();
     expect(screen.getByText("2 open PRs")).toBeTruthy();
+  });
+
+  it("says when there are more than it counted, and when checks are unknown", async () => {
+    await show({
+      state: "ok",
+      repo: { owner: "octo-org", name: "app" },
+      prs: { open: 100, more: true, drafts: 0, failing: 0, running: 0, unknown: 2 },
+    });
+    expect(screen.getByText("100+ open PRs")).toBeTruthy();
+    expect(screen.getByText("2 PRs: checks unknown")).toBeTruthy();
   });
 });

@@ -103,7 +103,7 @@ const SAMPLE_STATUS_BY_NAME: Record<string, object> = {
 const pr = (open: number, failing = 0, running = 0, drafts = 0) => ({
   state: "ok",
   repo: { owner: "octo-org", name: "sample" },
-  prs: { open, drafts, failing, running },
+  prs: { open, more: false, drafts, failing, running, unknown: 0 },
 });
 const SAMPLE_GITHUB_BY_NAME: Record<string, object> = {
   "api-gateway": pr(0),

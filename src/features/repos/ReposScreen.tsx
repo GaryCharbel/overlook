@@ -16,7 +16,7 @@ import {
   PageHeader,
   Tooltip,
 } from "../../ui/components";
-import { formatClock } from "../../ui/time";
+import { formatClock, formatWhen } from "../../ui/time";
 
 const KIND_LABEL: Record<Exclude<RepoEntry["kind"], "main">, { label: string; help: string }> = {
   worktree: {
@@ -38,7 +38,9 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
     if (isFetching) return;
     setUserScan(true);
     void client.invalidateQueries({ queryKey: ["status"] });
-    void client.invalidateQueries({ queryKey: ["github"] });
+    // A GitHub read already under way isn't started again (it reads every
+    // repository through gh).
+    void client.invalidateQueries({ queryKey: ["github"] }, { cancelRefetch: false });
     void refetch().finally(() => setUserScan(false));
   };
   const count = data?.repos.length ?? 0;
@@ -118,7 +120,7 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
               {status.data
                 ? `Status checked at ${formatClock(status.data.checkedAt)}`
                 : `Scanned at ${formatClock(data.scannedAt)}`}
-              {github.data && ` · GitHub data from ${formatClock(github.data.fetchedAt)}`}
+              {github.data && ` · GitHub data from ${formatWhen(github.data.fetchedAt)}`}
             </span>
           </div>
 
@@ -126,7 +128,7 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
             <div className="notice notice-warning" role="alert">
               <p className="tool-problem">
                 {github.data
-                  ? `Couldn't refresh GitHub data: ${github.error.message}. Showing data from ${formatClock(github.data.fetchedAt)}.`
+                  ? `Couldn't refresh GitHub data: ${github.error.message}. Showing data from ${formatWhen(github.data.fetchedAt)}.`
                   : `Couldn't read GitHub: ${github.error.message}.`}
               </p>
               <p className="tool-action">

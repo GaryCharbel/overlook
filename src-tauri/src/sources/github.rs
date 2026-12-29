@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::core::github::{
-    GhProblem, GithubRepo, PrSummary, classify_gh_error, parse_remote, summarize_prs,
+    GhProblem, GithubRepo, PR_LIMIT, PrSummary, classify_gh_error, parse_remote, summarize_prs,
 };
 use crate::core::policy::Tool;
 use crate::sources::pool;
@@ -40,20 +40,43 @@ fn failed(title: impl Into<String>, action: impl Into<String>, offline: bool) ->
 }
 
 /// Which GitHub repository a local one points to (its `origin`).
-pub fn github_repo(runner: &dyn Runner, repo: &Path) -> Option<GithubRepo> {
+/// `Ok(None)`: no origin, or not a github.com address. `Err`: git couldn't
+/// tell (timeout, ownership protection...), which is not the same as "not
+/// on GitHub".
+pub fn github_repo(runner: &dyn Runner, repo: &Path) -> Result<Option<GithubRepo>, GithubReading> {
+    let cant = |detail: String| {
+        failed(
+            format!("Couldn't read this repository's origin ({detail})"),
+            "Run `git remote -v` in this folder to see what's wrong, then press Scan again.",
+            false,
+        )
+    };
     let out = runner
         .run(Tool::Git, Some(repo), &["remote", "get-url", "origin"])
-        .ok()?;
-    if !out.success() {
-        return None;
+        .map_err(|e| cant(e.to_string()))?;
+    if out.success() {
+        return Ok(parse_remote(&out.stdout));
     }
-    parse_remote(&out.stdout)
+    // git exits 2 when the remote doesn't exist.
+    if out.code == Some(2) || out.stderr.to_ascii_lowercase().contains("no such remote") {
+        return Ok(None);
+    }
+    let line = out
+        .stderr
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    Err(cant(line.chars().take(120).collect()))
 }
 
 pub fn read_github(runner: &dyn Runner, repo: &Path) -> GithubReading {
-    let Some(gh_repo) = github_repo(runner, repo) else {
-        return GithubReading::NotGithub;
+    let gh_repo = match github_repo(runner, repo) {
+        Ok(Some(r)) => r,
+        Ok(None) => return GithubReading::NotGithub,
+        Err(reading) => return reading,
     };
+    let limit = (PR_LIMIT + 1).to_string();
     let slug = gh_repo.slug();
     let args = [
         "pr",
@@ -63,7 +86,7 @@ pub fn read_github(runner: &dyn Runner, repo: &Path) -> GithubReading {
         "--state",
         "open",
         "--limit",
-        "100",
+        limit.as_str(),
         "--json",
         "number,isDraft,statusCheckRollup",
     ];

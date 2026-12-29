@@ -91,9 +91,11 @@ fn reads_open_pull_requests_for_the_origin_repository() {
                 prs,
                 PrSummary {
                     open: 2,
+                    more: false,
                     drafts: 1,
                     failing: 1,
-                    running: 0
+                    running: 0,
+                    unknown: 0,
                 }
             );
         }
@@ -140,6 +142,36 @@ fn no_origin_or_another_host_is_not_github_and_gh_is_not_asked() {
             "{origin:?}"
         );
         assert!(runner.gh_calls.lock().unwrap().is_empty());
+    }
+}
+
+/// Review finding on PR #21: a remote git couldn't read was called
+/// "Not on GitHub". Now it's a failure that says what to do.
+#[test]
+fn an_origin_git_cannot_read_is_not_called_not_on_github() {
+    struct GitTimesOut;
+    impl Runner for GitTimesOut {
+        fn run(&self, tool: Tool, _cwd: Option<&Path>, args: &[&str]) -> Result<Output, RunError> {
+            policy::check(tool, args)?;
+            match tool {
+                Tool::Git => Err(RunError::TimedOut {
+                    tool,
+                    after: std::time::Duration::from_secs(20),
+                }),
+                Tool::Gh => panic!("gh must not be asked"),
+            }
+        }
+    }
+    let repo = repo_with_origin(Some("https://github.com/octo-org/sample.git"));
+    match read_github(&GitTimesOut, repo.path()) {
+        GithubReading::Failed { title, action, .. } => {
+            assert!(
+                title.contains("Couldn't read this repository's origin"),
+                "{title}"
+            );
+            assert!(action.contains("git remote -v"), "{action}");
+        }
+        other => panic!("{other:?}"),
     }
 }
 

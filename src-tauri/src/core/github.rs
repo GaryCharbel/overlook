@@ -26,13 +26,15 @@ fn valid_part(s: &str) -> bool {
 }
 
 /// The github.com repository a remote URL points to, if any. Accepts
-/// `https://github.com/o/r(.git)`, `git@github.com:o/r(.git)` and
-/// `ssh://git@github.com/o/r(.git)`. Anything else (other hosts, local
-/// paths) is not GitHub.
+/// `https://github.com/o/r(.git)`, `git@github.com:o/r(.git)`,
+/// `ssh://git@github.com/o/r(.git)` and GitHub's port-443 SSH address
+/// (`ssh.github.com:443`), with the host in any letter case. Anything else
+/// (other hosts, SSH host aliases, local paths) isn't recognised.
 pub fn parse_remote(url: &str) -> Option<GithubRepo> {
     let url = url.trim();
-    let rest = if let Some(r) = url.strip_prefix("git@github.com:") {
-        r
+    let lower = url.to_ascii_lowercase();
+    let rest = if lower.starts_with("git@github.com:") {
+        &url["git@github.com:".len()..]
     } else {
         let after_scheme = url
             .strip_prefix("https://")
@@ -43,9 +45,15 @@ pub fn parse_remote(url: &str) -> Option<GithubRepo> {
         let host_and_path = after_scheme
             .rsplit_once('@')
             .map_or(after_scheme, |(_, h)| h);
-        host_and_path
-            .strip_prefix("github.com/")
-            .or_else(|| host_and_path.strip_prefix("www.github.com/"))?
+        let (host, path) = host_and_path.split_once('/')?;
+        // Host in any case, with an optional port (GitHub's SSH also listens
+        // on ssh.github.com:443).
+        let host = host.to_ascii_lowercase();
+        let host = host.split(':').next().unwrap_or("");
+        if !matches!(host, "github.com" | "www.github.com" | "ssh.github.com") {
+            return None;
+        }
+        path
     };
     let rest = rest.trim_end_matches('/');
     let rest = rest.strip_suffix(".git").unwrap_or(rest);
@@ -64,13 +72,22 @@ pub fn parse_remote(url: &str) -> Option<GithubRepo> {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrSummary {
+    /// Open pull requests counted (at most `PR_LIMIT`).
     pub open: u32,
+    /// More open pull requests exist than were counted.
+    pub more: bool,
     pub drafts: u32,
     /// Pull requests with at least one failed check.
     pub failing: u32,
     /// Pull requests with no failed check but at least one still running.
     pub running: u32,
+    /// Pull requests with a check in a state Overlook doesn't recognise (and
+    /// none failed or running): shown as unknown, never as fine.
+    pub unknown: u32,
 }
+
+/// How many open pull requests are counted per repository.
+pub const PR_LIMIT: usize = 100;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,6 +111,7 @@ struct CheckJson {
 enum Verdict {
     Failed,
     Running,
+    Unknown,
     Fine,
 }
 
@@ -114,8 +132,15 @@ fn verdict(c: &CheckJson) -> Verdict {
         || matches!(state.as_str(), "PENDING" | "EXPECTED")
     {
         Verdict::Running
-    } else {
+    } else if (status == "COMPLETED"
+        && matches!(conclusion.as_str(), "SUCCESS" | "NEUTRAL" | "SKIPPED"))
+        || state == "SUCCESS"
+    {
         Verdict::Fine
+    } else {
+        // Completed without a known conclusion, STALE, a value GitHub adds
+        // later, or an entry with neither status nor state.
+        Verdict::Unknown
     }
 }
 
@@ -123,8 +148,11 @@ fn verdict(c: &CheckJson) -> Verdict {
 pub fn summarize_prs(stdout: &str) -> Result<PrSummary, String> {
     let prs: Vec<PrJson> = serde_json::from_str(stdout)
         .map_err(|e| format!("GitHub's answer wasn't in the expected form ({e})"))?;
-    let mut s = PrSummary::default();
-    for pr in &prs {
+    let mut s = PrSummary {
+        more: prs.len() > PR_LIMIT,
+        ..PrSummary::default()
+    };
+    for pr in prs.iter().take(PR_LIMIT) {
         s.open += 1;
         if pr.is_draft {
             s.drafts += 1;
@@ -134,6 +162,8 @@ pub fn summarize_prs(stdout: &str) -> Result<PrSummary, String> {
             s.failing += 1;
         } else if verdicts.contains(&Verdict::Running) {
             s.running += 1;
+        } else if verdicts.contains(&Verdict::Unknown) {
+            s.unknown += 1;
         }
     }
     Ok(s)
@@ -211,6 +241,10 @@ mod tests {
             "ssh://git@github.com/octo-org/sample.repo.git",
             "https://www.github.com/octo-org/sample.repo",
             "  https://github.com/octo-org/sample.repo.git\n",
+            "https://GitHub.com/octo-org/sample.repo",
+            "GIT@GITHUB.COM:octo-org/sample.repo.git",
+            "ssh://git@ssh.github.com:443/octo-org/sample.repo.git",
+            "https://github.com:443/octo-org/sample.repo",
         ] {
             assert_eq!(parse_remote(url), gh("octo-org", "sample.repo"), "{url}");
         }
@@ -227,6 +261,7 @@ mod tests {
             "https://github.com/onlyowner",
             "https://github.com/o/r/extra",
             "https://github.com/../r",
+            "git@github.com-work:octo-org/r.git",
             "",
         ] {
             assert_eq!(parse_remote(url), None, "{url}");
@@ -253,13 +288,60 @@ mod tests {
             summarize_prs(out),
             Ok(PrSummary {
                 open: 5,
+                more: false,
                 drafts: 1,
                 failing: 2,
-                running: 1
+                running: 1,
+                unknown: 0,
             })
         );
         assert_eq!(summarize_prs("[]"), Ok(PrSummary::default()));
         assert!(summarize_prs("not json").is_err());
+    }
+
+    #[test]
+    fn check_states_that_arent_clearly_fine_are_not_called_fine() {
+        let one = |check: &str| {
+            summarize_prs(&format!(
+                r#"[{{"isDraft":false,"statusCheckRollup":[{check}]}}]"#
+            ))
+            .unwrap()
+        };
+        let fine = |c: &str| {
+            one(c)
+                == PrSummary {
+                    open: 1,
+                    ..PrSummary::default()
+                }
+        };
+        assert!(fine(r#"{"status":"COMPLETED","conclusion":"NEUTRAL"}"#));
+        assert!(fine(r#"{"status":"COMPLETED","conclusion":"SKIPPED"}"#));
+        assert!(fine(r#"{"state":"SUCCESS"}"#));
+        for c in [
+            r#"{"status":"COMPLETED","conclusion":""}"#,
+            r#"{"status":"COMPLETED","conclusion":null}"#,
+            r#"{"status":"COMPLETED","conclusion":"STALE"}"#,
+            r#"{"status":"COMPLETED","conclusion":"SOMETHING_NEW"}"#,
+            r#"{}"#,
+        ] {
+            assert_eq!(one(c).unknown, 1, "{c}");
+        }
+        for c in [
+            r#"{"state":"PENDING"}"#,
+            r#"{"state":"EXPECTED"}"#,
+            r#"{"status":"WAITING"}"#,
+        ] {
+            assert_eq!(one(c).running, 1, "{c}");
+        }
+    }
+
+    #[test]
+    fn more_than_the_limit_is_flagged() {
+        let many: Vec<String> = (0..PR_LIMIT + 1)
+            .map(|_| r#"{"isDraft":false,"statusCheckRollup":[]}"#.to_string())
+            .collect();
+        let s = summarize_prs(&format!("[{}]", many.join(","))).unwrap();
+        assert_eq!((s.open as usize, s.more), (PR_LIMIT, true));
     }
 
     #[test]

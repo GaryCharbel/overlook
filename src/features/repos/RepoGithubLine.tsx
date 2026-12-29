@@ -6,6 +6,11 @@ function plural(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/** "Title. Action" without a doubled full stop. */
+function sentence(title: string, action: string) {
+  return `${title.replace(/[.\s]+$/, "")}. ${action}`;
+}
+
 /** A chip with a hover tooltip and the same words for screen readers. */
 function Hint({ tip, children }: { tip: string; children: React.ReactNode }) {
   return (
@@ -27,11 +32,11 @@ export function RepoGithubLine({ github }: { github: GithubInfo | undefined }) {
       {!github ? (
         <span className="skeleton skeleton-chip" aria-hidden />
       ) : github.state === "notGithub" ? (
-        <Hint tip="This repository has no origin on github.com, so there are no pull requests to show.">
+        <Hint tip="This repository's origin isn't a github.com address Overlook recognises (or it has no origin), so there are no pull requests to show.">
           <span className="tag tag-quiet">Not on GitHub</span>
         </Hint>
       ) : github.state === "failed" ? (
-        <Hint tip={`${github.title}. ${github.action}`}>
+        <Hint tip={sentence(github.title, github.action)}>
           {github.offline ? (
             <StatusChip status="unknown" label="GitHub unreachable" />
           ) : (
@@ -46,14 +51,30 @@ export function RepoGithubLine({ github }: { github: GithubInfo | undefined }) {
             }`}
           >
             <span className="tag">
-              {github.prs.open === 0 ? "No open PRs" : plural(github.prs.open, "open PR")}
+              {github.prs.more
+                ? `${github.prs.open}+ open PRs`
+                : github.prs.open === 0
+                  ? "No open PRs"
+                  : plural(github.prs.open, "open PR")}
             </span>
           </Hint>
           {github.prs.failing > 0 && (
-            <StatusChip status="failed" label={`${github.prs.failing} failing`} />
+            <Hint tip="Pull requests with at least one failed check.">
+              <StatusChip status="failed" label={`${plural(github.prs.failing, "PR")} failing`} />
+            </Hint>
           )}
           {github.prs.running > 0 && (
-            <StatusChip status="running" label={`${github.prs.running} running`} />
+            <Hint tip="Pull requests whose checks are still running (none failed).">
+              <StatusChip status="running" label={`${plural(github.prs.running, "PR")} running`} />
+            </Hint>
+          )}
+          {github.prs.unknown > 0 && (
+            <Hint tip="Pull requests with a check result Overlook doesn't recognise. Open them on GitHub to see.">
+              <StatusChip
+                status="unknown"
+                label={`${plural(github.prs.unknown, "PR")}: checks unknown`}
+              />
+            </Hint>
           )}
         </>
       )}
