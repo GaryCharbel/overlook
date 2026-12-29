@@ -1,6 +1,6 @@
 import * as RadixTooltip from "@radix-ui/react-tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Shell, type Route } from "./app/Shell";
 import { ReposScreen } from "./features/repos/ReposScreen";
 import { SetupScreen } from "./features/setup/SetupScreen";
@@ -21,6 +21,17 @@ export default function App({
 }) {
   const [queryClient] = useState(() => client ?? makeQueryClient());
   const [route, setRoute] = useState<Route>(initialRoute);
+
+  // After switching screens (not on first load), move focus to the new
+  // screen's title: the button that switched may no longer exist.
+  const firstRender = useRef(true);
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    document.querySelector<HTMLElement>("#main h1")?.focus();
+  }, [route]);
   return (
     <QueryClientProvider client={queryClient}>
       <RadixTooltip.Provider delayDuration={300}>

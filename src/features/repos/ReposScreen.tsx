@@ -1,4 +1,5 @@
 import { FolderGit2, FolderSearch, RefreshCw, Settings2 } from "lucide-react";
+import { useState } from "react";
 import { CoreError } from "../../api/core";
 import { useRepos, type RepoEntry } from "../../api/repos";
 import {
@@ -25,16 +26,21 @@ const KIND_LABEL: Record<Exclude<RepoEntry["kind"], "main">, { label: string; he
 
 export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
   const { data, error, isPending, isFetching, refetch } = useRepos();
+  // Announce "looking" only for scans the user started, not background ones.
+  const [userScan, setUserScan] = useState(false);
 
   const scanAgain = () => {
-    if (!isFetching) void refetch();
+    if (isFetching) return;
+    setUserScan(true);
+    void refetch().finally(() => setUserScan(false));
   };
+  const count = data?.repos.length ?? 0;
 
   return (
     <>
       <PageHeader
         title="Repositories"
-        info="Every Git repository Overlook found in your folders. It only reads them: nothing in a repository is ever changed."
+        info="Every Git repository Overlook found in your folders, up to 5 levels down. It skips dependency and build folders (node_modules, target, dist, build) and hidden folders; add deeper folders in Setup. It only reads: nothing in a repository is ever changed."
         actions={
           <Button icon={RefreshCw} busy={isFetching} aria-disabled={isFetching} onClick={scanAgain}>
             {isFetching ? "Scanning…" : "Scan again"}
@@ -43,10 +49,10 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
       />
 
       <p className="visually-hidden" role="status" aria-live="polite">
-        {isFetching
+        {isFetching && (userScan || isPending)
           ? "Looking for repositories"
-          : data
-            ? `${data.repos.length} repositories found`
+          : data && !isFetching
+            ? `${count} ${count === 1 ? "repository" : "repositories"} found`
             : ""}
       </p>
 
@@ -92,7 +98,7 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
             <span className="checked-at">Scanned at {formatClock(data.scannedAt)}</span>
           </div>
 
-          {(data.problems.length > 0 || data.truncated) && (
+          {(data.problems.length > 0 || data.truncated.length > 0) && (
             <div className="notice notice-warning" role="alert">
               {data.problems.length > 0 && (
                 <details>
@@ -114,12 +120,13 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
                   </p>
                 </details>
               )}
-              {data.truncated && (
-                <p className="tool-action">
-                  A folder held so many subfolders that the scan stopped early. Choose smaller
-                  folders in Setup to see everything.
+              {data.truncated.map((folder) => (
+                <p key={folder} className="tool-action">
+                  <span className="folder-path">{folder}</span> holds so many subfolders that the
+                  scan stopped early there. Add the folders inside it that hold your repositories
+                  instead, in Setup.
                 </p>
-              )}
+              ))}
             </div>
           )}
 

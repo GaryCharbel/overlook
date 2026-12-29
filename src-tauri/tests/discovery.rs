@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use overlook_lib::core::discovery::RepoKind;
-use overlook_lib::sources::discovery::{scan_folder, scan_folders};
+use overlook_lib::sources::discovery::{scan_folder, scan_folder_with, scan_folders};
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -48,8 +48,9 @@ fn names(scan: &overlook_lib::sources::discovery::Scan, root: &Path) -> Vec<Stri
 /// root/
 ///   app1/            repo (with nested/ repo inside: not reported)
 ///   group/app2/      repo, depth 2
-///   a/b/repo3/       repo, depth 3 (the limit)
-///   a/b/c/deep/      repo, depth 4: too deep
+///   a/b/c/d/repo5/   repo, depth 5 (the limit)
+///   a/b/c/d/e/deep/  repo, depth 6: too deep
+///   vendor/lib/      repo inside vendor: searched, reported
 ///   node_modules/pkg repo inside a skipped folder: not reported
 ///   build/           a repo named like a skipped folder: reported
 ///   .dotfiles/       a hidden repo: reported
@@ -61,8 +62,9 @@ fn tree() -> tempfile::TempDir {
     repo(&r.join("app1"));
     repo(&r.join("app1").join("nested"));
     repo(&r.join("group").join("app2"));
-    repo(&r.join("a").join("b").join("repo3"));
-    repo(&r.join("a").join("b").join("c").join("deep"));
+    repo(&r.join("a").join("b").join("c").join("d").join("repo5"));
+    repo(&r.join("a/b/c/d/e/deep"));
+    repo(&r.join("vendor").join("lib"));
     repo(&r.join("node_modules").join("pkg"));
     repo(&r.join("build"));
     repo(&r.join(".dotfiles"));
@@ -78,10 +80,17 @@ fn finds_repositories_by_the_rules() {
     let scan = scan_folder(dir.path());
     assert_eq!(
         names(&scan, dir.path()),
-        vec![".dotfiles", "a/b/repo3", "app1", "build", "group/app2"]
+        vec![
+            ".dotfiles",
+            "a/b/c/d/repo5",
+            "app1",
+            "build",
+            "group/app2",
+            "vendor/lib"
+        ]
     );
     assert!(scan.problems.is_empty(), "{:?}", scan.problems);
-    assert!(!scan.truncated);
+    assert!(scan.truncated.is_empty());
     let app1 = scan.repos.iter().find(|r| r.name == "app1").unwrap();
     assert_eq!(app1.kind, RepoKind::Main);
     assert_eq!(app1.folder, dir.path());
@@ -151,7 +160,7 @@ fn a_missing_folder_is_reported_not_ignored() {
     let dir = tree();
     let gone: PathBuf = dir.path().join("does-not-exist");
     let scan = scan_folders(&[dir.path().to_path_buf(), gone.clone()]);
-    assert_eq!(scan.repos.len(), 5, "the other folder is still scanned");
+    assert_eq!(scan.repos.len(), 6, "the other folder is still scanned");
     assert_eq!(scan.problems.len(), 1, "{:?}", scan.problems);
     assert_eq!(scan.problems[0].path, gone);
 }
@@ -175,4 +184,58 @@ fn results_from_several_folders_are_merged_and_sorted() {
             .folder,
         two.path()
     );
+}
+
+#[test]
+fn a_huge_folder_stops_early_and_says_which() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..30 {
+        fs::create_dir_all(dir.path().join(format!("folder{i:02}"))).unwrap();
+    }
+    repo(&dir.path().join("zz-last"));
+    let scan = scan_folder_with(dir.path(), 10);
+    assert_eq!(scan.truncated, vec![dir.path().to_path_buf()]);
+    assert!(
+        scan.repos.is_empty(),
+        "the repo past the cap wasn't reached"
+    );
+    assert!(scan_folder(dir.path()).truncated.is_empty());
+}
+
+#[test]
+fn linked_repositories_and_bare_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    // A working folder whose .git file points into another repo's modules/.
+    let linked = dir.path().join("linked");
+    fs::create_dir_all(&linked).unwrap();
+    fs::write(
+        linked.join(".git"),
+        "gitdir: ../store/.git/modules/linked
+",
+    )
+    .unwrap();
+    // A bare repository: not listed, and its object folders aren't walked.
+    let bare = dir.path().join("server.git");
+    fs::create_dir_all(&bare).unwrap();
+    git(&bare, &["init", "-q", "--bare"]);
+    repo(&bare.join("objects").join("not-a-real-repo"));
+
+    let scan = scan_folder(dir.path());
+    let kinds: Vec<(String, RepoKind)> = scan
+        .repos
+        .iter()
+        .map(|r| (r.name.clone(), r.kind))
+        .collect();
+    assert_eq!(kinds, vec![("linked".to_string(), RepoKind::Linked)]);
+}
+
+#[test]
+fn names_with_spaces_and_other_alphabets() {
+    let dir = tempfile::tempdir().unwrap();
+    repo(&dir.path().join("client work").join("café app"));
+    repo(&dir.path().join("مشروع"));
+    let scan = scan_folder(dir.path());
+    let mut names: Vec<String> = scan.repos.iter().map(|r| r.name.clone()).collect();
+    names.sort();
+    assert_eq!(names, vec!["café app".to_string(), "مشروع".to_string()]);
 }

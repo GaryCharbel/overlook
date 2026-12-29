@@ -14,7 +14,8 @@ export interface DiscoverResult {
   repos: RepoEntry[];
   /** Places the scan couldn't read. */
   problems: { path: string; detail: string }[];
-  truncated: boolean;
+  /** Chosen folders whose scan stopped early because they held too much. */
+  truncated: string[];
   /** How many chosen folders were scanned. */
   folders: number;
   /** Unix seconds. */
@@ -28,6 +29,8 @@ export function useRepos() {
     queryKey: reposKey,
     queryFn: () => call<DiscoverResult>("repos_discover"),
     retry: false,
-    staleTime: 60_000,
+    // A scan reads up to thousands of folders: never on every window focus.
+    refetchOnWindowFocus: false,
+    staleTime: 5 * 60_000,
   });
 }

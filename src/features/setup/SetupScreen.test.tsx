@@ -41,7 +41,7 @@ beforeEach(() => {
   folders.mockReset();
   folders.mockResolvedValue([]);
   repos.mockReset();
-  repos.mockResolvedValue({ repos: [], problems: [], truncated: false, folders: 0, scannedAt: 1 });
+  repos.mockResolvedValue({ repos: [], problems: [], truncated: [], folders: 0, scannedAt: 1 });
   localStorage.clear();
   delete document.documentElement.dataset.theme;
 });
@@ -300,7 +300,7 @@ describe("Repositories screen", () => {
       },
     ],
     problems: [],
-    truncated: false,
+    truncated: [],
     folders: 1,
     scannedAt: 1767000000,
     ...over,
@@ -319,7 +319,9 @@ describe("Repositories screen", () => {
   it("with no folders, leads to Setup", async () => {
     renderApp("repos");
     fireEvent.click(await screen.findByRole("button", { name: "Add a folder in Setup" }));
-    expect(await screen.findByRole("heading", { name: "Setup", level: 1 })).toBeTruthy();
+    const title = await screen.findByRole("heading", { name: "Setup", level: 1 });
+    // The button that was pressed is gone: focus lands on the new title.
+    await waitFor(() => expect(document.activeElement).toBe(title));
   });
 
   it("says when nothing was found in the folders", async () => {
@@ -332,12 +334,13 @@ describe("Repositories screen", () => {
     repos.mockResolvedValue(
       sample({
         problems: [{ path: "E:\\Locked", detail: "Access is denied. (os error 5)" }],
-        truncated: true,
+        truncated: ["E:\\Huge"],
       }),
     );
     renderApp("repos");
     expect(await screen.findByText(/1 place couldn't be read/)).toBeTruthy();
-    expect(screen.getByText(/scan stopped early/)).toBeTruthy();
+    expect(screen.getByText(/scan stopped early there/)).toBeTruthy();
+    expect(screen.getByText("E:\\Huge")).toBeTruthy();
   });
 
   it("shows the core's error with a retry", async () => {

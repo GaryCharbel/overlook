@@ -28,8 +28,8 @@ pub struct ScanProblem {
 pub struct Scan {
     pub repos: Vec<FoundRepo>,
     pub problems: Vec<ScanProblem>,
-    /// True when a folder held so much that the scan stopped early.
-    pub truncated: bool,
+    /// Chosen folders that held so much that their scan stopped early.
+    pub truncated: Vec<PathBuf>,
 }
 
 /// What a folder's `.git` entry says, if it has one.
@@ -41,24 +41,39 @@ fn repo_kind(dir: &Path) -> Result<Option<RepoKind>, std::io::Error> {
             let text = fs::read_to_string(&git)?;
             Ok(kind_from_git_file(&text))
         }
+        // `.git` itself a link or junction: a repository whose git folder
+        // lives elsewhere.
+        Ok(m) if m.file_type().is_symlink() => Ok(Some(RepoKind::Linked)),
         Ok(_) => Ok(None),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
 }
 
+/// A bare repository (no working folder): `HEAD`, `objects/` and `refs/`
+/// side by side. Not listed (there's nothing checked out to show), and its
+/// object folders are never walked.
+fn is_bare_repo(dir: &Path) -> bool {
+    dir.join("HEAD").is_file() && dir.join("objects").is_dir() && dir.join("refs").is_dir()
+}
+
 /// Scans one chosen folder, breadth first, at most `MAX_DEPTH` levels down.
 /// Doesn't look inside a repository once found, doesn't follow links or
 /// junctions (no loops), and skips dependency and build folders.
 pub fn scan_folder(folder: &Path) -> Scan {
+    scan_folder_with(folder, MAX_VISITS)
+}
+
+/// `scan_folder` with a custom visit cap (tests use a small one).
+pub fn scan_folder_with(folder: &Path, max_visits: usize) -> Scan {
     let mut scan = Scan::default();
     let mut queue = VecDeque::from([(folder.to_path_buf(), 0usize)]);
     let mut visits = 0usize;
 
     while let Some((dir, depth)) = queue.pop_front() {
         visits += 1;
-        if visits > MAX_VISITS {
-            scan.truncated = true;
+        if visits > max_visits {
+            scan.truncated.push(folder.to_path_buf());
             break;
         }
         match repo_kind(&dir) {
@@ -83,9 +98,10 @@ pub fn scan_folder(folder: &Path) -> Scan {
                 continue;
             }
         }
-        if depth >= MAX_DEPTH {
+        if depth >= MAX_DEPTH || is_bare_repo(&dir) {
             continue;
         }
+        let at_drive_root = dir.parent().is_none();
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(e) => {
@@ -98,10 +114,28 @@ pub fn scan_folder(folder: &Path) -> Scan {
         };
         let mut children: Vec<PathBuf> = Vec::new();
         for entry in entries {
-            let Ok(entry) = entry else { continue };
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(e) => {
+                    scan.problems.push(ScanProblem {
+                        path: dir.clone(),
+                        detail: e.to_string(),
+                    });
+                    continue;
+                }
+            };
             // file_type() doesn't follow links: links and junctions are
             // reported as symlinks and never entered.
-            let Ok(ft) = entry.file_type() else { continue };
+            let ft = match entry.file_type() {
+                Ok(ft) => ft,
+                Err(e) => {
+                    scan.problems.push(ScanProblem {
+                        path: entry.path(),
+                        detail: e.to_string(),
+                    });
+                    continue;
+                }
+            };
             if !ft.is_dir() || ft.is_symlink() {
                 continue;
             }
@@ -109,7 +143,7 @@ pub fn scan_folder(folder: &Path) -> Scan {
             let name = entry.file_name().to_string_lossy().into_owned();
             // A repository is recorded whatever its name; the skip list only
             // stops the scan from searching inside other folders.
-            if should_descend(&name) || matches!(repo_kind(&path), Ok(Some(_))) {
+            if should_descend(&name, at_drive_root) || matches!(repo_kind(&path), Ok(Some(_))) {
                 children.push(path);
             }
         }
@@ -152,7 +186,7 @@ pub fn scan_folders(folders: &[PathBuf]) -> Scan {
     for part in parts {
         all.repos.extend(part.repos);
         all.problems.extend(part.problems);
-        all.truncated |= part.truncated;
+        all.truncated.extend(part.truncated);
     }
     all.repos
         .sort_by_key(|r| r.path.to_string_lossy().to_lowercase());

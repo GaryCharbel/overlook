@@ -169,12 +169,24 @@ pub struct DiscoverResult {
     pub repos: Vec<RepoEntry>,
     /// Folders or `.git` entries that couldn't be read.
     pub problems: Vec<ProblemEntry>,
-    /// The scan stopped early somewhere because a folder held too much.
-    pub truncated: bool,
+    /// Chosen folders whose scan stopped early because they held too much.
+    pub truncated: Vec<String>,
     /// How many chosen folders were scanned.
     pub folders: usize,
     /// Unix seconds.
     pub scanned_at: u64,
+}
+
+/// One scan at a time. A request that waited for a running scan reuses its
+/// result when that scan finished after the request arrived and used the
+/// same folder list; otherwise it scans. Pressing F5 repeatedly can't stack
+/// up full scans of every folder.
+static SCAN: std::sync::Mutex<Option<LastScan>> = std::sync::Mutex::new(None);
+
+struct LastScan {
+    finished: std::time::Instant,
+    folders: Vec<PathBuf>,
+    result: DiscoverResult,
 }
 
 /// Finds the repositories under the chosen folders. Reads folder listings
@@ -185,10 +197,18 @@ pub async fn repos_discover(
 ) -> Result<DiscoverResult, CommandError> {
     let store = Arc::clone(&store);
     tauri::async_runtime::spawn_blocking(move || {
+        let asked = std::time::Instant::now();
+        let mut last = SCAN.lock().unwrap_or_else(|e| e.into_inner());
         let folders = store.load()?.folders;
+        if let Some(prev) = last.as_ref()
+            && prev.finished > asked
+            && prev.folders == folders
+        {
+            return Ok(prev.result.clone());
+        }
         let scan = scan_folders(&folders);
         let s = |p: &std::path::Path| p.display().to_string();
-        Ok(DiscoverResult {
+        let result = DiscoverResult {
             repos: scan
                 .repos
                 .iter()
@@ -207,10 +227,16 @@ pub async fn repos_discover(
                     detail: p.detail.clone(),
                 })
                 .collect(),
-            truncated: scan.truncated,
+            truncated: scan.truncated.iter().map(|p| s(p)).collect(),
             folders: folders.len(),
             scanned_at: now_unix(),
-        })
+        };
+        *last = Some(LastScan {
+            finished: std::time::Instant::now(),
+            folders,
+            result: result.clone(),
+        });
+        Ok(result)
     })
     .await
     .map_err(|e| stopped("Looking for repositories", e))?

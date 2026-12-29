@@ -47,7 +47,7 @@ const SAMPLE_REPOS = {
     folder: "C:\\Users\\Sample\\Desktop",
   })),
   problems: [],
-  truncated: false,
+  truncated: [],
   folders: 1,
   scannedAt: 1767000000,
 };
@@ -193,7 +193,7 @@ test("repos: places that couldn't be read", async ({ page }) => {
       repos: {
         ...SAMPLE_REPOS,
         problems: [{ path: "E:\\Locked", detail: "Access is denied. (os error 5)" }],
-        truncated: true,
+        truncated: ["E:\\Huge"],
       },
     },
   );

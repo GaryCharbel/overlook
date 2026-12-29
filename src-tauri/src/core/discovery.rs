@@ -3,36 +3,45 @@
 //! `.git` entry means.
 
 /// How deep below a chosen folder Overlook looks (the folder itself is 0).
-pub const MAX_DEPTH: usize = 3;
+pub const MAX_DEPTH: usize = 5;
 
-/// The most folders one scan visits, so a huge drive can't stall the app.
+/// The most folders one scan of a chosen folder visits, so a huge drive
+/// can't stall the app.
 pub const MAX_VISITS: usize = 20_000;
 
-/// Folders never worth looking into: dependency and build output, and
-/// Windows system folders.
-const SKIP: &[&str] = &[
+/// Dependency and build output: never worth searching inside, at any depth.
+/// (A repository with one of these names is still found; the scan just
+/// doesn't search inside other such folders.)
+const SKIP_ANYWHERE: &[&str] = &[
     "node_modules",
     "target",
     "dist",
     "build",
-    "out",
-    "bin",
     "obj",
-    "vendor",
     "venv",
     "__pycache__",
-    "$recycle.bin",
-    "system volume information",
+];
+
+/// Windows system folders: skipped only directly under a drive root, so a
+/// project folder that happens to be called `Windows` elsewhere is searched.
+const SKIP_AT_DRIVE_ROOT: &[&str] = &[
     "windows",
     "program files",
     "program files (x86)",
     "programdata",
-    "appdata",
+    "$recycle.bin",
+    "system volume information",
+    "recovery",
 ];
 
-/// Whether a folder with this name should be looked into.
-pub fn should_descend(name: &str) -> bool {
-    !name.starts_with('.') && !SKIP.contains(&name.to_ascii_lowercase().as_str())
+/// Whether a folder with this name should be searched. `parent_is_drive_root`
+/// is true when the folder sits directly under `C:\` or similar.
+pub fn should_descend(name: &str, parent_is_drive_root: bool) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if name.starts_with('.') || SKIP_ANYWHERE.contains(&lower.as_str()) {
+        return false;
+    }
+    !(parent_is_drive_root && SKIP_AT_DRIVE_ROOT.contains(&lower.as_str()))
 }
 
 /// What kind of repository a folder is, from its `.git` entry.
@@ -41,10 +50,10 @@ pub fn should_descend(name: &str) -> bool {
 pub enum RepoKind {
     /// `.git` is a folder: a normal repository.
     Main,
-    /// `.git` is a file pointing into another repository's `worktrees/`.
+    /// `.git` is a file pointing at `<repo>/.git/worktrees/<name>`.
     Worktree,
-    /// `.git` is a file pointing into a `modules/` folder (a submodule
-    /// checked out on its own) or somewhere else.
+    /// `.git` points somewhere else: a submodule checked out on its own, a
+    /// git folder kept elsewhere, or a `.git` link.
     Linked,
 }
 
@@ -59,8 +68,14 @@ pub fn kind_from_git_file(contents: &str) -> Option<RepoKind> {
     if target.is_empty() {
         return None;
     }
-    let normalized = target.replace('\\', "/");
-    Some(if normalized.contains("/worktrees/") {
+    // A worktree's gitdir is exactly `.../worktrees/<name>`: the segment
+    // before the last one must be `worktrees`.
+    let parts: Vec<&str> = target
+        .split(['/', '\\'])
+        .filter(|p| !p.is_empty())
+        .collect();
+    let is_worktree = parts.len() >= 2 && parts[parts.len() - 2] == "worktrees";
+    Some(if is_worktree {
         RepoKind::Worktree
     } else {
         RepoKind::Linked
@@ -72,23 +87,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn skips_dependency_build_hidden_and_system_folders() {
-        for name in [
-            "node_modules",
-            "Target",
-            "dist",
-            ".venv",
-            ".cache",
-            "$RECYCLE.BIN",
-            "AppData",
-            "Program Files",
-        ] {
-            assert!(!should_descend(name), "{name}");
+    fn skips_dependency_build_and_hidden_folders_everywhere() {
+        for name in ["node_modules", "Target", "dist", "build", ".venv", ".cache"] {
+            assert!(!should_descend(name, false), "{name}");
+            assert!(!should_descend(name, true), "{name}");
         }
         for name in [
-            "projects", "code", "my-app", "Desktop", "targets", "distance",
+            "projects", "code", "vendor", "out", "bin", "targets", "distance",
         ] {
-            assert!(should_descend(name), "{name}");
+            assert!(should_descend(name, false), "{name}");
+        }
+    }
+
+    #[test]
+    fn system_folders_only_at_a_drive_root() {
+        for name in ["Windows", "Program Files", "$RECYCLE.BIN", "ProgramData"] {
+            assert!(!should_descend(name, true), "{name} at the root");
+            assert!(should_descend(name, false), "{name} inside a project");
         }
     }
 
@@ -104,6 +119,11 @@ mod tests {
         );
         assert_eq!(
             kind_from_git_file("gitdir: ../.git/modules/lib"),
+            Some(RepoKind::Linked)
+        );
+        // A path that merely contains a `worktrees` folder higher up.
+        assert_eq!(
+            kind_from_git_file("gitdir: D:/worktrees/client/.git/modules/lib"),
             Some(RepoKind::Linked)
         );
         assert_eq!(kind_from_git_file("gitdir:"), None);

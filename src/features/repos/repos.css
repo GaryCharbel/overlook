@@ -11,12 +11,6 @@
   font-size: var(--text-lg);
   font-weight: 700;
 }
-.figure {
-  font-family: var(--font-display);
-  font-size: var(--text-2xl);
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
 .repo-count-sub {
   color: var(--text-muted);
 }
@@ -51,16 +45,6 @@
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
-}
-.tag {
-  flex: none;
-  padding: 0.1em 0.55em;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--text);
-  font-size: var(--text-xs);
-  font-weight: 700;
 }
 .notice-warning {
   color: var(--warning);
