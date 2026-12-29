@@ -6,7 +6,7 @@
 [![Read-only](https://img.shields.io/badge/repositories-read%20only-34D399)](#what-it-promises)
 [![License: MIT](https://img.shields.io/badge/license-MIT-B3BAD0)](LICENSE)
 
-A small Windows dashboard that shows the state of your Git repositories at a glance: which branches live **only on this PC**, **only on GitHub** or **on both**, which are already **merged**, and in plain words **what is blocking each pull request**. It is not a Git client. You keep committing and pushing with the tools you already use; Overlook only looks.
+A small Windows dashboard that shows the state of your Git repositories at a glance: which branches live **only on this PC**, **only on GitHub** or **on both**, which are already **merged**, and **what is blocking each pull request**, for every repository at once. It is not a Git client. You keep committing and pushing with the tools you already use; Overlook only looks.
 
 <p align="center">
   <img src="docs/img/setup-dark.png" alt="Overlook's Setup screen in the dark theme: Git, the GitHub CLI and the GitHub sign-in, each marked Working with a green chip" width="100%">
@@ -31,9 +31,7 @@ Most Git apps are built for making changes, so the questions you have before cha
 
 - **Where does this branch live?** On this PC, on GitHub, or both, and is either side ahead?
 - **Can I delete it?** Is it merged into the branch you work on, and has it reached `main`?
-- **Why isn't this pull request merging?** Failing checks, a conflict, a missing review, a draft: said in one line.
-
-Overlook answers those on one screen, for every repository at once.
+- **Why isn't this pull request merging?** Failing checks, a conflict, a missing review, a draft.
 
 ## What it promises
 
@@ -73,8 +71,8 @@ flowchart LR
     SRC --> CORE[Core<br/>pure parsers and rules]
 ```
 
-- **Core** is pure Rust: the read-only policy, parsers for what Git and the GitHub CLI print, and the rules (merged, ahead and behind, what blocks a pull request). No processes, no files, fully unit-tested.
-- **Sources** are the only place a process starts or a file is read. Each reader is tested against temporary repositories the tests create, never real ones.
+- **Core** is pure Rust: the read-only policy, credential stripping, and parsers for what Git and the GitHub CLI print. The branch and pull-request rules will live here too. No processes, no files, fully unit-tested.
+- **Sources** are the only place a process starts or a file is read. The runner is tested against temporary repositories the tests create, never real ones; readers are tested with a fake runner.
 - **The window can call only a short list of commands**, each one listed and granted on purpose. It cannot start processes or touch files itself.
 - **Screens** never parse Git output; they get typed data and show loading, empty and error states for every view.
 
@@ -98,7 +96,7 @@ Built one part at a time: a part ships only when it is finished, reviewed and te
 |:-:|---|---|
 | ✅ | **M0 · Foundation** | Project, read-only command runner, tools check, app shell, dark and light themes, the Setup screen |
 | 🗓️ | **M1 · Repositories** | Find repositories under your folders, local status, repository cards, GitHub counts |
-| 🗓️ | **M2 · Pull requests** | Pull requests and checks, and what blocks each one in plain words |
+| 🗓️ | **M2 · Pull requests** | Pull requests and checks, and what blocks each one |
 | 🗓️ | **M3 · Branches** | The branch table with search, filters and sorting, and the fetch button |
 | 🗓️ | **M4 · Commit graph** | Coloured history lines with branch names |
 
