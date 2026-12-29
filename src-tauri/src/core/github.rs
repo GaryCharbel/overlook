@@ -98,24 +98,28 @@ struct PrJson {
     status_check_rollup: Vec<CheckJson>,
 }
 
+/// One entry of `statusCheckRollup`: a CheckRun (`name`, `status`,
+/// `conclusion`) or a StatusContext (`context`, `state`).
 #[derive(Deserialize)]
-struct CheckJson {
+pub(crate) struct CheckJson {
     // CheckRun
-    status: Option<String>,
-    conclusion: Option<String>,
+    pub(crate) name: Option<String>,
+    pub(crate) status: Option<String>,
+    pub(crate) conclusion: Option<String>,
     // StatusContext
-    state: Option<String>,
+    pub(crate) context: Option<String>,
+    pub(crate) state: Option<String>,
 }
 
-#[derive(PartialEq, Eq)]
-enum Verdict {
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Verdict {
     Failed,
     Running,
     Unknown,
     Fine,
 }
 
-fn verdict(c: &CheckJson) -> Verdict {
+pub(crate) fn verdict(c: &CheckJson) -> Verdict {
     const FAILED: &[&str] = &[
         "FAILURE",
         "TIMED_OUT",
