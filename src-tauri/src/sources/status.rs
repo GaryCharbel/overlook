@@ -153,3 +153,72 @@ pub fn read_statuses(runner: &dyn Runner, repos: &[PathBuf]) -> Vec<Reading> {
         })
         .collect()
 }
+
+/// A requested repository path after the folder-boundary check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Checked {
+    /// Really inside a chosen folder; `real` is where git will run.
+    Allowed { asked: String, real: PathBuf },
+    /// Outside the chosen folders once junctions and links are resolved, or
+    /// it doesn't exist. Git is never run for it.
+    Refused { asked: String },
+}
+
+/// The real location of `path`, following junctions and links, without the
+/// `\?\` prefix Windows adds (so git and comparisons see ordinary paths).
+pub fn real_path(path: &Path) -> Option<PathBuf> {
+    let resolved = std::fs::canonicalize(path).ok()?;
+    let text = resolved.to_string_lossy();
+    Some(if let Some(rest) = text.strip_prefix(r"\?\UNC\") {
+        PathBuf::from(format!(r"\{rest}"))
+    } else if let Some(rest) = text
+        .strip_prefix(r"\?\")
+        .filter(|r| r.as_bytes().get(1) == Some(&b':'))
+    {
+        PathBuf::from(rest)
+    } else {
+        resolved
+    })
+}
+
+/// Which requested paths really lie inside the chosen folders. Both sides
+/// are resolved first, so a junction or link inside a chosen folder that
+/// points elsewhere is refused. File-system checks only: no git.
+pub fn check_paths(folders: &[PathBuf], asked: &[String]) -> Vec<Checked> {
+    let roots: Vec<PathBuf> = folders.iter().filter_map(|f| real_path(f)).collect();
+    asked
+        .iter()
+        .map(|a| match real_path(Path::new(a)) {
+            Some(real) if crate::core::folders::covers(&roots, &real) => Checked::Allowed {
+                asked: a.clone(),
+                real,
+            },
+            _ => Checked::Refused { asked: a.clone() },
+        })
+        .collect()
+}
+
+/// Reads the requested repositories that pass `check_paths`, in request
+/// order; `None` marks a refused path (git never ran for it).
+pub fn read_statuses_within(
+    runner: &dyn Runner,
+    folders: &[PathBuf],
+    asked: &[String],
+) -> Vec<(String, Option<Reading>)> {
+    let checked = check_paths(folders, asked);
+    let real: Vec<PathBuf> = checked
+        .iter()
+        .filter_map(|c| match c {
+            Checked::Allowed { real, .. } => Some(real.clone()),
+            Checked::Refused { .. } => None,
+        })
+        .collect();
+    let mut readings = read_statuses(runner, &real).into_iter();
+    checked
+        .into_iter()
+        .map(|c| match c {
+            Checked::Allowed { asked, .. } => (asked, readings.next()),
+            Checked::Refused { asked } => (asked, None),
+        })
+        .collect()
+}

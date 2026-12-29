@@ -10,14 +10,13 @@ use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::core::discovery::RepoKind;
-use crate::core::folders::covers;
 use crate::core::status::{Head, Upstream};
 use crate::sources::discovery::scan_folders;
 use crate::sources::runner::Runner;
 use crate::sources::settings::{
     FolderState, Settings, SettingsError, SettingsStore, folder_states,
 };
-use crate::sources::status::{Reading, read_statuses};
+use crate::sources::status::{Reading, read_statuses_within};
 use crate::sources::tools::{ToolsReport, check_tools};
 
 pub type SharedRunner = Arc<dyn Runner>;
@@ -295,18 +294,15 @@ pub async fn repos_status(
     let runner = Arc::clone(&runner);
     tauri::async_runtime::spawn_blocking(move || {
         let folders = store.load()?.folders;
-        let (allowed, refused): (Vec<PathBuf>, Vec<PathBuf>) = paths
-            .iter()
-            .map(PathBuf::from)
-            .partition(|p| covers(&folders, p));
-        let readings = read_statuses(runner.as_ref(), &allowed);
-        let mut repos: Vec<RepoStatus> = allowed
-            .iter()
-            .zip(readings)
-            .map(|(p, r)| RepoStatus {
-                path: p.display().to_string(),
-                reading: match r {
-                    Reading::Ok(s) => StatusReading::Ok {
+        // Junctions and links are resolved before the boundary check, and
+        // git runs on the resolved path: nothing outside the chosen folders
+        // is ever read, whatever path the window sends.
+        let repos: Vec<RepoStatus> = read_statuses_within(runner.as_ref(), &folders, &paths)
+            .into_iter()
+            .map(|(path, reading)| RepoStatus {
+                path,
+                reading: match reading {
+                    Some(Reading::Ok(s)) => StatusReading::Ok {
                         status: StatusSummary {
                             reliable: s.is_reliable(),
                             head: s.head,
@@ -318,17 +314,16 @@ pub async fn repos_status(
                             stashes: s.stashes,
                         },
                     },
-                    Reading::Failed { title, action } => StatusReading::Failed { title, action },
+                    Some(Reading::Failed { title, action }) => {
+                        StatusReading::Failed { title, action }
+                    }
+                    None => StatusReading::Failed {
+                        title: "This folder isn't inside your chosen folders".into(),
+                        action: "Press Scan again to update the list.".into(),
+                    },
                 },
             })
             .collect();
-        repos.extend(refused.iter().map(|p| RepoStatus {
-            path: p.display().to_string(),
-            reading: StatusReading::Failed {
-                title: "This folder isn't in your folder list any more".into(),
-                action: "Press Scan again to update the list.".into(),
-            },
-        }));
         Ok(StatusResult {
             repos,
             checked_at: now_unix(),

@@ -204,3 +204,102 @@ fn a_damaged_git_folder_is_called_damaged() {
         Reading::Ok(s) => panic!("{s:?}"),
     }
 }
+
+/// Wraps the real runner and records every folder git was run in.
+struct Counting {
+    inner: SystemRunner,
+    cwds: std::sync::Mutex<Vec<PathBuf>>,
+}
+
+impl overlook_lib::sources::runner::Runner for Counting {
+    fn run(
+        &self,
+        tool: overlook_lib::core::policy::Tool,
+        cwd: Option<&Path>,
+        args: &[&str],
+    ) -> Result<overlook_lib::sources::runner::Output, overlook_lib::sources::runner::RunError>
+    {
+        if let Some(dir) = cwd {
+            self.cwds.lock().unwrap().push(dir.to_path_buf());
+        }
+        self.inner.run(tool, cwd, args)
+    }
+}
+
+/// Review finding on PR #19: the boundary check was lexical, so a junction
+/// inside a chosen folder could point git at a repository elsewhere. Paths
+/// are now resolved first; an outside target is refused and git never runs
+/// for it.
+#[test]
+fn a_junction_to_an_outside_repository_is_refused_without_running_git() {
+    use overlook_lib::sources::status::read_statuses_within;
+
+    let dir = tempfile::tempdir().unwrap();
+    let chosen = dir.path().join("chosen");
+    let inside = chosen.join("inside");
+    let outside = dir.path().join("outside").join("secret");
+    for repo in [&inside, &outside] {
+        fs::create_dir_all(repo).unwrap();
+        git(repo, &["init", "-q", "-b", "main"]);
+        commit(repo, "f.txt", "x");
+    }
+    let link = chosen.join("link");
+    let made = Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(&link)
+        .arg(&outside)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stdout)
+    );
+
+    let asked: Vec<String> = [
+        inside.clone(),
+        link.clone(),
+        chosen
+            .join("inside")
+            .join("..")
+            .join("..")
+            .join("outside")
+            .join("secret"),
+        chosen.join("missing"),
+        PathBuf::from(inside.to_string_lossy().to_uppercase()),
+    ]
+    .iter()
+    .map(|p| p.display().to_string())
+    .collect();
+
+    let runner = Counting {
+        inner: SystemRunner::default(),
+        cwds: std::sync::Mutex::new(Vec::new()),
+    };
+    let results = read_statuses_within(&runner, std::slice::from_ref(&chosen), &asked);
+
+    let verdicts: Vec<bool> = results.iter().map(|(_, r)| r.is_some()).collect();
+    assert_eq!(
+        verdicts,
+        vec![true, false, false, false, true],
+        "{results:?}"
+    );
+    assert_eq!(
+        results[1].0, asked[1],
+        "results keep the path that was asked for"
+    );
+
+    let outside_real = fs::canonicalize(&outside).unwrap();
+    for cwd in runner.cwds.lock().unwrap().iter() {
+        let real = fs::canonicalize(cwd).unwrap();
+        assert!(
+            real != outside_real,
+            "git ran in the outside repository: {cwd:?}"
+        );
+    }
+    assert_eq!(
+        runner.cwds.lock().unwrap().len(),
+        2,
+        "git ran only for the two inside paths"
+    );
+}
