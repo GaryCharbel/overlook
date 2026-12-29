@@ -9,15 +9,30 @@ pub mod sources;
 
 use std::sync::Arc;
 
-use commands::SharedRunner;
+use commands::{SharedRunner, SharedSettings};
 use sources::runner::SystemRunner;
+use sources::settings::SettingsStore;
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let runner: SharedRunner = Arc::new(SystemRunner::default());
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(runner)
-        .invoke_handler(tauri::generate_handler![commands::tools_status])
+        .setup(|app| {
+            // %APPDATA%\dev.overlook.app\settings.json: Overlook's only file.
+            let dir = app.path().app_config_dir()?;
+            let store: SharedSettings = Arc::new(SettingsStore::new(dir.join("settings.json")));
+            app.manage(store);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::tools_status,
+            commands::folders_list,
+            commands::folders_add,
+            commands::folders_remove,
+        ])
         .run(tauri::generate_context!())
         .expect("Overlook could not start its window");
 }

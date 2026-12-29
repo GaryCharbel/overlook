@@ -5,8 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
 import type { ToolsReport } from "../../api/tools";
 
+// tools_status answers come from `invoke`; the folder commands from `folders`.
 const invoke = vi.fn();
-vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
+const folders = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (cmd: string, args?: unknown) =>
+    cmd.startsWith("folders_") ? folders(cmd, args) : invoke(cmd, args),
+}));
 
 function renderApp() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -21,6 +26,8 @@ beforeEach(() => {
     removeEventListener: vi.fn(),
   });
   invoke.mockReset();
+  folders.mockReset();
+  folders.mockResolvedValue([]);
   localStorage.clear();
   delete document.documentElement.dataset.theme;
 });
@@ -89,8 +96,11 @@ describe("Setup screen", () => {
     // @ts-expect-error test removes the Tauri bridge
     delete window.__TAURI_INTERNALS__;
     renderApp();
-    expect(await screen.findByText("Overlook's core isn't running in this window")).toBeTruthy();
-    expect(screen.getByText("npm run tauri dev").tagName).toBe("CODE");
+    // Both cards say so, each with the command to run.
+    await waitFor(() =>
+      expect(screen.getAllByText("Overlook's core isn't running in this window")).toHaveLength(2),
+    );
+    for (const el of screen.getAllByText("npm run tauri dev")) expect(el.tagName).toBe("CODE");
   });
 });
 
@@ -119,5 +129,78 @@ describe("Shell", () => {
     input.dispatchEvent(e);
     expect(e.defaultPrevented).toBe(false);
     input.remove();
+  });
+});
+
+describe("Folders card", () => {
+  beforeEach(() => invoke.mockResolvedValue(allGood));
+
+  it("shows an empty state with one Add folder button", async () => {
+    renderApp();
+    expect(await screen.findByText("No folders yet")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Add folder" })).toHaveLength(1);
+  });
+
+  it("lists folders and explains a missing one", async () => {
+    folders.mockResolvedValue([
+      { path: "C:\\Users\\Sample\\Desktop", state: "ok" },
+      { path: "E:\\Projects", state: "missing" },
+    ]);
+    renderApp();
+    expect(await screen.findByText("C:\\Users\\Sample\\Desktop")).toBeTruthy();
+    expect(screen.getByText("Missing")).toBeTruthy();
+    expect(screen.getByText(/Reconnect the drive/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove E:\\Projects" })).toBeTruthy();
+  });
+
+  it("adds a folder and says so", async () => {
+    folders.mockImplementation(async (cmd: string) =>
+      cmd === "folders_add"
+        ? { folders: [{ path: "D:\\code", state: "ok" }], added: "D:\\code" }
+        : [],
+    );
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Add folder" }));
+    expect(await screen.findByText("D:\\code", { selector: ".folder-path" })).toBeTruthy();
+    expect(screen.getAllByText("Added D:\\code").length).toBeGreaterThan(0);
+  });
+
+  it("says nothing when the picker is cancelled", async () => {
+    folders.mockImplementation(async (cmd: string) =>
+      cmd === "folders_add" ? { folders: [], added: null } : [],
+    );
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Add folder" }));
+    await waitFor(() => expect(folders).toHaveBeenCalledWith("folders_add", undefined));
+    expect(screen.queryByText(/^Added/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows the core's title and action when adding fails", async () => {
+    folders.mockImplementation(async (cmd: string) => {
+      if (cmd === "folders_add") {
+        throw {
+          title: "This folder is inside C:\\Users\\Sample, which is already in the list",
+          action: "Nothing to do: its repositories are found through the parent folder.",
+        };
+      }
+      return [{ path: "C:\\Users\\Sample", state: "ok" }];
+    });
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Add folder" }));
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText(/already in the list/)).toBeTruthy();
+    expect(within(alert).getByText(/parent folder/)).toBeTruthy();
+  });
+
+  it("removes a folder", async () => {
+    folders.mockImplementation(async (cmd: string) =>
+      cmd === "folders_remove" ? [] : [{ path: "D:\\code", state: "ok" }],
+    );
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove D:\\code" }));
+    expect(await screen.findByText("No folders yet")).toBeTruthy();
+    expect(folders).toHaveBeenCalledWith("folders_remove", { path: "D:\\code" });
+    expect(screen.getAllByText("Overlook no longer looks in D:\\code").length).toBeGreaterThan(0);
   });
 });

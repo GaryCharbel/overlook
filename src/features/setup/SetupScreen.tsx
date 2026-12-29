@@ -15,6 +15,7 @@ import {
   type Status,
 } from "../../ui/components";
 import { formatClock } from "../../ui/time";
+import { FoldersCard } from "./FoldersCard";
 
 const ROWS: { key: "git" | "gh" | "signIn"; name: string; icon: LucideIcon; about: string }[] = [
   {
@@ -61,7 +62,7 @@ export function SetupScreen() {
     <>
       <PageHeader
         title="Setup"
-        info="What Overlook needs on this PC. It only reads: it never changes a repository."
+        info="What Overlook needs on this PC, and where it looks for repositories. It only reads: it never changes a repository."
         actions={
           <Button
             icon={RefreshCw}
@@ -131,6 +132,7 @@ export function SetupScreen() {
           </ul>
         )}
       </Card>
+      <FoldersCard />
     </>
   );
 }
