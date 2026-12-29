@@ -32,13 +32,39 @@ const SAMPLE_FOLDERS = [
   { path: "\\\\nas\\repos", state: "unreachable" },
 ];
 
+const SAMPLE_REPOS = {
+  repos: [
+    ["api-gateway", "main"],
+    ["design-system", "main"],
+    ["design-system-feature-a-very-long-worktree-folder-name", "worktree"],
+    ["mobile-app", "main"],
+    ["notes", "main"],
+    ["website", "main"],
+  ].map(([name, kind]) => ({
+    path: `C:\\Users\\Sample\\Desktop\\${name}`,
+    name,
+    kind,
+    folder: "C:\\Users\\Sample\\Desktop",
+  })),
+  problems: [],
+  truncated: false,
+  folders: 1,
+  scannedAt: 1767000000,
+};
+
 async function open(
   page: Page,
   reply: Reply,
-  opts: { theme?: string; text?: string; folders?: unknown[] } = {},
+  opts: {
+    theme?: string;
+    text?: string;
+    folders?: unknown[];
+    repos?: unknown;
+    screen?: "setup" | "repos";
+  } = {},
 ) {
   await page.addInitScript(
-    ({ reply, theme, folders }) => {
+    ({ reply, theme, folders, repos }) => {
       if (!localStorage.getItem("overlook.theme")) localStorage.setItem("overlook.theme", theme);
       const w = window as unknown as Record<string, unknown>;
       w.__calls = [];
@@ -46,6 +72,7 @@ async function open(
         invoke: (cmd: string) => {
           (w.__calls as string[]).push(cmd);
           if (cmd === "folders_list") return Promise.resolve(folders);
+          if (cmd === "repos_discover") return Promise.resolve(repos);
           if (cmd !== "tools_status") return Promise.reject(`unexpected command ${cmd}`);
           return reply === "never"
             ? new Promise(() => {})
@@ -56,7 +83,12 @@ async function open(
         transformCallback: () => 0,
       };
     },
-    { reply, theme: opts.theme ?? "dark", folders: opts.folders ?? SAMPLE_FOLDERS },
+    {
+      reply,
+      theme: opts.theme ?? "dark",
+      folders: opts.folders ?? SAMPLE_FOLDERS,
+      repos: opts.repos ?? SAMPLE_REPOS,
+    },
   );
   if (opts.text) {
     // Large text is part of the page from its first byte, as Windows text
@@ -72,6 +104,9 @@ async function open(
     });
   }
   await page.goto("/");
+  if ((opts.screen ?? "setup") === "setup") {
+    await page.getByRole("button", { name: "Setup" }).click();
+  }
 }
 
 /**
@@ -112,7 +147,7 @@ test("setup: all working, dark", async ({ page }) => {
   await expect(page.getByText("Signed in as octo-sample")).toBeVisible();
   await expectNoOverflow(page);
   const calls = await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls);
-  expect([...calls].sort()).toEqual(["folders_list", "tools_status"]);
+  expect([...new Set(calls)].sort()).toEqual(["folders_list", "repos_discover", "tools_status"]);
   await page.screenshot(shot("setup-dark"));
 });
 
@@ -121,6 +156,58 @@ test("setup: all working, light", async ({ page }) => {
   await expect(page.getByText("Signed in as octo-sample")).toBeVisible();
   await expectNoOverflow(page);
   await page.screenshot(shot("setup-light"));
+});
+
+test("repos: list", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "repos" });
+  await expect(page.getByRole("heading", { name: "website" })).toBeVisible();
+  await expect(page.locator(".tag", { hasText: "Worktree" })).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("repos-list"));
+});
+
+test("repos: light", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "repos", theme: "light" });
+  await expect(page.getByRole("heading", { name: "website" })).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("repos-light"));
+});
+
+test("repos: no folders yet", async ({ page }) => {
+  await open(
+    page,
+    { ok: ALL_GOOD },
+    { screen: "repos", repos: { ...SAMPLE_REPOS, repos: [], folders: 0 } },
+  );
+  await expect(page.getByRole("button", { name: "Add a folder in Setup" })).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("repos-no-folders"));
+});
+
+test("repos: places that couldn't be read", async ({ page }) => {
+  await open(
+    page,
+    { ok: ALL_GOOD },
+    {
+      screen: "repos",
+      repos: {
+        ...SAMPLE_REPOS,
+        problems: [{ path: "E:\\Locked", detail: "Access is denied. (os error 5)" }],
+        truncated: true,
+      },
+    },
+  );
+  await page.getByText(/1 place couldn't be read/).click();
+  await expect(page.getByText("Access is denied. (os error 5)")).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("repos-problems"));
+});
+
+test("repos: 200% text still fits", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "repos", text: "200%" });
+  await expect(page.getByRole("heading", { name: "website" })).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("repos-text-200"));
 });
 
 test("folders: empty state", async ({ page }) => {
@@ -183,7 +270,7 @@ test("keyboard: tab reaches every control with a visible focus ring", async ({ p
   await open(page, { ok: ALL_GOOD });
   await expect(page.getByText("Git 2.51.1")).toBeVisible();
   const reached: string[] = [];
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 20; i++) {
     await page.keyboard.press("Tab");
     const info = await page.evaluate(() => {
       const el = document.activeElement as HTMLElement | null;

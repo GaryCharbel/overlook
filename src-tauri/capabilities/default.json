@@ -2,7 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Main window: window and event basics, plus the app's own read-only commands.",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:window:default",
     "core:event:default",
@@ -10,6 +12,7 @@
     "allow-tools-status",
     "allow-folders-list",
     "allow-folders-add",
-    "allow-folders-remove"
+    "allow-folders-remove",
+    "allow-repos-discover"
   ]
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-repos-discover"
+description = "Enables the repos_discover command without any pre-configured scope."
+commands.allow = ["repos_discover"]
+
+[[permission]]
+identifier = "deny-repos-discover"
+description = "Denies the repos_discover command without any pre-configured scope."
+commands.deny = ["repos_discover"]

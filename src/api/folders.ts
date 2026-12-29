@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { call } from "./core";
+import { reposKey } from "./repos";
 
 /** Mirrors `commands::FolderEntry` in Rust. */
 export interface FolderEntry {
@@ -29,7 +30,11 @@ export function useAddFolder() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => call<FolderAdded>("folders_add"),
-    onSuccess: (r) => client.setQueryData(foldersKey, r.folders),
+    onSuccess: (r) => {
+      client.setQueryData(foldersKey, r.folders);
+      // The folder list changed: the repositories found in it did too.
+      if (r.added) void client.invalidateQueries({ queryKey: reposKey });
+    },
   });
 }
 
@@ -37,6 +42,9 @@ export function useRemoveFolder() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (path: string) => call<FolderEntry[]>("folders_remove", { path }),
-    onSuccess: (folders) => client.setQueryData(foldersKey, folders),
+    onSuccess: (folders) => {
+      client.setQueryData(foldersKey, folders);
+      void client.invalidateQueries({ queryKey: reposKey });
+    },
   });
 }

@@ -9,6 +9,8 @@ use serde::Serialize;
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::core::discovery::RepoKind;
+use crate::sources::discovery::scan_folders;
 use crate::sources::runner::Runner;
 use crate::sources::settings::{
     FolderState, Settings, SettingsError, SettingsStore, folder_states,
@@ -143,6 +145,75 @@ pub async fn folders_remove(
     })
     .await
     .map_err(|e| stopped("Removing a folder", e))?
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoEntry {
+    pub path: String,
+    pub name: String,
+    pub kind: RepoKind,
+    pub folder: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemEntry {
+    pub path: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoverResult {
+    pub repos: Vec<RepoEntry>,
+    /// Folders or `.git` entries that couldn't be read.
+    pub problems: Vec<ProblemEntry>,
+    /// The scan stopped early somewhere because a folder held too much.
+    pub truncated: bool,
+    /// How many chosen folders were scanned.
+    pub folders: usize,
+    /// Unix seconds.
+    pub scanned_at: u64,
+}
+
+/// Finds the repositories under the chosen folders. Reads folder listings
+/// and `.git` entries only; runs off the UI thread.
+#[tauri::command]
+pub async fn repos_discover(
+    store: State<'_, SharedSettings>,
+) -> Result<DiscoverResult, CommandError> {
+    let store = Arc::clone(&store);
+    tauri::async_runtime::spawn_blocking(move || {
+        let folders = store.load()?.folders;
+        let scan = scan_folders(&folders);
+        let s = |p: &std::path::Path| p.display().to_string();
+        Ok(DiscoverResult {
+            repos: scan
+                .repos
+                .iter()
+                .map(|r| RepoEntry {
+                    path: s(&r.path),
+                    name: r.name.clone(),
+                    kind: r.kind,
+                    folder: s(&r.folder),
+                })
+                .collect(),
+            problems: scan
+                .problems
+                .iter()
+                .map(|p| ProblemEntry {
+                    path: s(&p.path),
+                    detail: p.detail.clone(),
+                })
+                .collect(),
+            truncated: scan.truncated,
+            folders: folders.len(),
+            scanned_at: now_unix(),
+        })
+    })
+    .await
+    .map_err(|e| stopped("Looking for repositories", e))?
 }
 
 /// Checks git, gh and the gh sign-in. Runs off the UI thread.
