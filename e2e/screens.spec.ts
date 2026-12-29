@@ -27,14 +27,7 @@ type Reply = { ok: unknown } | { err: string } | "never";
 
 async function open(page: Page, reply: Reply, opts: { theme?: string; text?: string } = {}) {
   await page.addInitScript(
-    ({ reply, theme, text }) => {
-      // Text size is set before the app renders, as Windows text scaling would.
-      // "interactive" fires after parsing and before the module script runs.
-      if (text) {
-        document.addEventListener("readystatechange", () => {
-          if (document.readyState === "interactive") document.documentElement.style.fontSize = text;
-        });
-      }
+    ({ reply, theme }) => {
       if (!localStorage.getItem("overlook.theme")) localStorage.setItem("overlook.theme", theme);
       const w = window as unknown as Record<string, unknown>;
       w.__calls = [];
@@ -51,8 +44,21 @@ async function open(page: Page, reply: Reply, opts: { theme?: string; text?: str
         transformCallback: () => 0,
       };
     },
-    { reply, theme: opts.theme ?? "dark", text: opts.text ?? "" },
+    { reply, theme: opts.theme ?? "dark" },
   );
+  if (opts.text) {
+    // Large text is part of the page from its first byte, as Windows text
+    // scaling would be: setting it later raced the first layout on slow CI.
+    const size = opts.text;
+    await page.route("/", async (route) => {
+      const res = await route.fetch();
+      const html = (await res.text()).replace(
+        "<head>",
+        `<head><style>html { font-size: ${size}; }</style>`,
+      );
+      await route.fulfill({ response: res, body: html });
+    });
+  }
   await page.goto("/");
 }
 
