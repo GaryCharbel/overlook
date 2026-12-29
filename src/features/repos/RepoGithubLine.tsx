@@ -1,5 +1,5 @@
 import { GitPullRequest } from "lucide-react";
-import type { GithubInfo } from "../../api/github";
+import type { GithubInfo, GithubOk, LastGood } from "../../api/github";
 import { RichText, StatusChip } from "../../ui/components";
 import { formatWhen } from "../../ui/time";
 import { Hint, plural, sentence } from "../../ui/hint";
@@ -11,7 +11,7 @@ export function RepoGithubLine({
 }: {
   github: GithubInfo | undefined;
   /** The last successful reading, kept when a refresh can't reach GitHub. */
-  lastGood?: { info: Extract<GithubInfo, { state: "ok" }>; at: number };
+  lastGood?: LastGood;
 }) {
   // Offline with an earlier reading: show those counts, marked as old.
   if (github?.state === "failed" && github.offline && lastGood) {
@@ -55,7 +55,7 @@ export function RepoGithubLine({
   );
 }
 
-function Counts({ info }: { info: Extract<GithubInfo, { state: "ok" }> }) {
+function Counts({ info }: { info: GithubOk }) {
   return (
     <>
       <Hint
