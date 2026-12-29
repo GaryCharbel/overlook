@@ -190,7 +190,7 @@ impl Runner for SystemRunner {
         if tool == Tool::Git && cwd.is_none() && args != ["--version"] {
             return Err(RunError::NoFolder);
         }
-        let child = self.command(tool, cwd, args).spawn().map_err(|e| {
+        let (child, tree) = spawn_in_tree(self.command(tool, cwd, args)).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 RunError::NotInstalled(tool)
             } else {
@@ -200,10 +200,17 @@ impl Runner for SystemRunner {
                 }
             }
         })?;
-        // Into a job straight away, before the command can start children.
-        let tree = tree_for(&child);
         wait_with_timeout(tool, child, tree, self.timeout)
     }
+}
+
+/// Starts `cmd` and puts it in its own job as early as std allows. A child
+/// the command starts in its first milliseconds, before the job is
+/// attached, can escape; git and gh start helpers much later than that.
+fn spawn_in_tree(mut cmd: Command) -> std::io::Result<(Child, Tree)> {
+    let child = cmd.spawn()?;
+    let tree = tree_for(&child);
+    Ok((child, tree))
 }
 
 fn drain(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<String> {
@@ -295,33 +302,40 @@ fn wait_with_timeout(
 mod tests {
     use super::*;
     use std::process::Command;
+    use std::sync::Mutex;
+
+    /// Both tests start ping.exe; run them one at a time.
+    static PING: Mutex<()> = Mutex::new(());
 
     fn alive(pid: u32) -> bool {
         let out = Command::new("tasklist")
             .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
             .output()
             .expect("tasklist");
-        String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+        // Match the image name too: Windows reuses process IDs.
+        String::from_utf8_lossy(&out.stdout).lines().any(|row| {
+            row.contains(&format!("\"{pid}\"")) && row.to_ascii_uppercase().contains("PING.EXE")
+        })
     }
 
     /// A command that starts a long-running child, then times out: the
     /// child must end with it (issue #2).
     #[test]
     fn timeout_ends_the_whole_process_tree() {
+        let _one_at_a_time = PING.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("child.pid");
         let script = format!(
             "$p = Start-Process -FilePath ping -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru;              Set-Content -Path '{}' -Value $p.Id; Start-Sleep -Seconds 60",
             pid_file.display()
         );
-        let child = Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        let mut cmd = Command::new("powershell");
+        cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let tree = tree_for(&child);
+            .stderr(Stdio::piped());
+        // The same spawn path the runner uses.
+        let (child, tree) = spawn_in_tree(cmd).unwrap();
         assert!(tree.is_some(), "job object could not be created");
 
         // Wait until the grandchild is running.
@@ -353,5 +367,60 @@ mod tests {
             thread::sleep(Duration::from_millis(100));
         }
         assert!(!alive(pid), "the grandchild outlived the timeout");
+    }
+
+    /// A command that finishes but leaves a child running (sharing its
+    /// output pipes): the result comes back at once, not after the drain
+    /// grace period, and the leftover child is ended.
+    #[test]
+    fn finished_command_ends_leftovers_and_returns_quickly() {
+        let _one_at_a_time = PING.lock().unwrap_or_else(|e| e.into_inner());
+        let before = ping_pids();
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/d", "/c", "start /b ping -n 60 127.0.0.1 >nul & echo done"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let (child, tree) = spawn_in_tree(cmd).unwrap();
+        assert!(tree.is_some(), "job object could not be created");
+
+        let started = Instant::now();
+        let out = wait_with_timeout(Tool::Git, child, tree, Duration::from_secs(20)).unwrap();
+        assert_eq!(out.stdout.trim(), "done");
+        assert!(
+            started.elapsed() < DRAIN_GRACE,
+            "took {:?}: leftovers held the pipes",
+            started.elapsed()
+        );
+
+        // Only pings that weren't running before this test count.
+        let ours = || -> Vec<u32> {
+            ping_pids()
+                .into_iter()
+                .filter(|p| !before.contains(p))
+                .collect()
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ours().is_empty() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert!(
+            ours().is_empty(),
+            "leftover ping still running: {:?}",
+            ours()
+        );
+    }
+
+    /// PIDs of running ping.exe processes.
+    fn ping_pids() -> Vec<u32> {
+        let out = Command::new("tasklist")
+            .args(["/FI", "IMAGENAME eq ping.exe", "/NH", "/FO", "CSV"])
+            .output()
+            .expect("tasklist");
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| l.to_ascii_uppercase().contains("PING.EXE"))
+            .filter_map(|l| l.split(',').nth(1)?.trim_matches('"').parse().ok())
+            .collect()
     }
 }
