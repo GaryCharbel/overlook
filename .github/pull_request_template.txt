@@ -1,0 +1,30 @@
+Closes #<!-- issue number -->
+
+## What and why
+
+<!-- One or two sentences: what changes for the user, and why. -->
+
+## Changes
+
+-
+
+## Verified
+
+- [ ] `npm run check` passes (policy, format, lint, types, Rust and frontend tests)
+- [ ] Ran the app (`npm run tauri dev`) and exercised the change
+
+## Read-only
+
+- [ ] No new process, subcommand or flag outside the command policy (or: approved, listed above)
+- [ ] No new app command exposed to the webview (or: listed in build.rs and capabilities, and above)
+- [ ] Failed or old readings are shown as such, never as fine
+
+## Screenshots
+
+<!-- UI changes only: Playwright renders on sample data at 1100x700 (dark and light).
+     No real repositories. Delete this section otherwise. -->
+
+## Metadata
+
+- [ ] Title is a Conventional Commit (`feat(scope): …`, `fix(scope): …`)
+- [ ] Milestone, `type:` and `area:` labels, assignee, project
