@@ -27,9 +27,9 @@
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-4);
   min-height: 0;
-  padding: var(--space-5) var(--space-3);
+  padding: var(--space-4) var(--space-2);
   background: var(--surface);
   border-right: 1px solid var(--border);
   overflow-y: auto;
@@ -64,7 +64,7 @@
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  min-height: 2.75rem;
+  min-height: 2.5rem;
   padding: 0 var(--space-3);
   border: 0;
   border-radius: var(--radius-md);
@@ -79,16 +79,30 @@
   background: var(--surface-2);
   color: var(--text);
 }
+/* Current screen: a tinted fill and an amber icon (no side bar). */
 .nav-item[aria-current="page"] {
-  background: var(--surface-3);
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
   color: var(--text);
-  box-shadow: inset 3px 0 0 var(--accent);
+  font-weight: 800;
+  outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: -1px;
+}
+:root[data-theme="light"] .nav-item[aria-current="page"] {
+  background: color-mix(in srgb, var(--accent) 30%, var(--surface));
+}
+.nav-item[aria-current="page"] svg {
+  color: var(--accent);
+}
+:root[data-theme="light"] .nav-item[aria-current="page"] svg {
+  color: var(--focus);
+}
+.sidebar-toggle {
+  margin-top: auto;
 }
 
 .theme-switch {
   display: flex;
   gap: var(--space-1);
-  margin-top: auto;
   padding: var(--space-1);
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -122,16 +136,26 @@
 .content:focus {
   outline: none;
 }
+.content {
+  container-type: inline-size;
+}
 .content-inner {
   max-width: var(--content-max);
   margin: 0 auto;
-  padding: var(--space-6);
+  padding: var(--space-4) var(--space-5);
 }
 
-/* Narrow window or large text: the sidebar becomes an icon rail. Container
-   query lengths in rem follow the root font size, so this also kicks in at
-   large text scales. */
+/* Folded by the user: an icon rail. A narrow window or large text forces
+   the rail too (the container query below, on #root: rem lengths follow
+   the root font size), and then the fold button is hidden. */
+.app[data-sidebar="rail"] {
+  grid-template-columns: var(--sidebar-rail) minmax(0, 1fr);
+}
+
 @container (max-width: 62rem) {
+  .sidebar-toggle {
+    display: none;
+  }
   .app {
     grid-template-columns: var(--sidebar-rail) minmax(0, 1fr);
   }
@@ -155,6 +179,25 @@
     flex-direction: column;
   }
   .content-inner {
-    padding: var(--space-5);
+    padding: var(--space-4);
   }
+}
+.app[data-sidebar="rail"] .brand {
+  justify-content: center;
+  padding: 0;
+}
+.app[data-sidebar="rail"] .brand-name,
+.app[data-sidebar="rail"] .nav-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.app[data-sidebar="rail"] .nav-item {
+  justify-content: center;
+  padding: 0;
+}
+.app[data-sidebar="rail"] .theme-switch {
+  flex-direction: column;
 }

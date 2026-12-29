@@ -68,6 +68,28 @@ export function StatusChip({ status, label }: { status: Status; label?: string }
   );
 }
 
+/** Inline status for dense rows: icon + word in the status colour. `quiet`
+ * is for facts that need no attention (in sync, no pull requests). */
+export function Mark({
+  status,
+  label,
+  quiet,
+}: {
+  status?: Status;
+  label: string;
+  quiet?: boolean;
+}) {
+  const Icon = status ? STATUS_ICON[status] : null;
+  return (
+    <span className={`mark ${quiet || !status ? "mark-quiet" : `mark-${status}`}`}>
+      {Icon && (
+        <Icon aria-hidden size="1em" className={status === "running" ? "spin" : undefined} />
+      )}
+      {label}
+    </span>
+  );
+}
+
 export function StatusIcon({ status }: { status: Status }) {
   const Icon = STATUS_ICON[status];
   return (
@@ -86,10 +108,13 @@ export function Card({ children, className = "" }: { children: ReactNode; classN
 export function PageHeader({
   title,
   info,
+  meta,
   actions,
 }: {
   title: string;
   info?: ReactNode;
+  /** What's on screen and how fresh it is, on the same row as the title. */
+  meta?: ReactNode;
   actions?: ReactNode;
 }) {
   return (
@@ -98,6 +123,7 @@ export function PageHeader({
         <h1 tabIndex={-1}>{title}</h1>
         {info && <InfoTip label={title}>{info}</InfoTip>}
       </div>
+      <div className="page-meta">{meta}</div>
       {actions && <div className="page-actions">{actions}</div>}
     </header>
   );

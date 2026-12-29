@@ -321,10 +321,27 @@ describe("Repositories screen", () => {
     repos.mockResolvedValue(sample());
     render(<App client={new QueryClient({ defaultOptions: { queries: { retry: false } } })} />);
     expect(await screen.findByRole("heading", { name: "Repositories", level: 1 })).toBeTruthy();
-    expect(await screen.findByRole("heading", { name: "app" })).toBeTruthy();
+    expect(await screen.findByRole("rowheader", { name: /^app:/ })).toBeTruthy();
     expect(screen.getByText("Worktree")).toBeTruthy();
     expect(screen.getByText("2")).toBeTruthy();
     expect(screen.getByText(/in 1 folder/)).toBeTruthy();
+  });
+
+  it("shows the path when two repositories share a folder name", async () => {
+    repos.mockResolvedValue(
+      sample({
+        repos: [
+          { path: "C:\\Sample\\app", name: "app", kind: "main", folder: "C:\\Sample" },
+          { path: "D:\\Work\\app", name: "app", kind: "main", folder: "D:\\Work" },
+          { path: "C:\\Sample\\site", name: "site", kind: "main", folder: "C:\\Sample" },
+        ],
+      }),
+    );
+    renderApp("repos");
+    expect(await screen.findByText("D:\\Work\\app")).toBeTruthy();
+    expect(screen.getAllByText("C:\\Sample\\app").length).toBeGreaterThan(0);
+    // A unique name keeps its path in the tooltip only.
+    expect(document.querySelectorAll(".repo-path")).toHaveLength(2);
   });
 
   it("with no folders, leads to Setup", async () => {
@@ -370,7 +387,7 @@ describe("Repositories screen", () => {
       cmd === "folders_remove" ? [] : [{ path: "C:\\Sample", state: "ok" }],
     );
     renderApp("repos");
-    expect(await screen.findByRole("heading", { name: "app" })).toBeTruthy();
+    expect(await screen.findByRole("rowheader", { name: /^app:/ })).toBeTruthy();
     expect(repos).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Setup" }));
     fireEvent.click(await screen.findByRole("button", { name: "Remove C:\\Sample" }));
@@ -409,7 +426,7 @@ describe("Repository status on the cards", () => {
       checkedAt: 1767000000,
     });
     renderApp("repos");
-    await screen.findByText(/Status checked at/);
+    await screen.findByText(/^Status /);
   };
 
   it("asks for the status of the repositories it found", async () => {
@@ -513,7 +530,7 @@ describe("GitHub on the cards", () => {
       fetchedAt: 1767000000,
     });
     renderApp("repos");
-    await screen.findByText(/Status checked at/);
+    await screen.findByText(/^Status /);
     // Wait until the GitHub line has loaded (no placeholder left).
     await waitFor(() => {
       expect(document.querySelector(".repo-github")).not.toBeNull();
@@ -557,7 +574,7 @@ describe("GitHub on the cards", () => {
     expect(screen.queryByText("No open PRs")).toBeNull();
     // Every read failed: the header says so instead of a fresh-looking time.
     expect(screen.getByText(/· GitHub unreachable/)).toBeTruthy();
-    expect(screen.queryByText(/GitHub data from/)).toBeNull();
+    expect(screen.queryByText(/· GitHub (?!unreachable)/)).toBeNull();
   });
 
   it("a failed refresh keeps the old data and says how old it is", async () => {
@@ -679,7 +696,7 @@ describe("GitHub on the cards", () => {
     });
     renderApp("repos");
     expect(await screen.findByText(/· GitHub unreachable/)).toBeTruthy();
-    expect(screen.queryByText(/GitHub data from/)).toBeNull();
+    expect(screen.queryByText(/· GitHub (?!unreachable)/)).toBeNull();
   });
 });
 
