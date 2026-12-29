@@ -423,7 +423,7 @@ pub async fn repos_github(
                         },
                         None => GithubInfo::Failed {
                             title: "This repository wasn't read".into(),
-                            action: "Press Scan again.".into(),
+                            action: "Press F5 to refresh.".into(),
                             offline: false,
                         },
                     },
@@ -432,7 +432,7 @@ pub async fn repos_github(
                     path: asked,
                     github: GithubInfo::Failed {
                         title: "This folder isn't there any more, or isn't in your folders".into(),
-                        action: "Press Scan again to update the list.".into(),
+                        action: "Press F5 to refresh the list.".into(),
                         offline: false,
                     },
                 },

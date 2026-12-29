@@ -8,6 +8,7 @@ import "./ui/components.css";
 import "./app/shell.css";
 import "./features/setup/setup.css";
 import "./features/repos/repos.css";
+import "./features/pulls/pulls.css";
 
 followWindowFocus();
 

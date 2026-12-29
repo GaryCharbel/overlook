@@ -5,6 +5,7 @@ const ALL_GOOD = {
   git: { state: "ok", label: "Git 2.51.1" },
   gh: { state: "ok", label: "GitHub CLI 2.92.0" },
   signIn: { state: "ok", label: "Signed in as octo-sample" },
+  login: "octo-sample",
   checkedAt: 1767000000,
 };
 
@@ -100,23 +101,94 @@ const SAMPLE_STATUS_BY_NAME: Record<string, object> = {
   },
 };
 
-const pr = (open: number, failing = 0, running = 0, drafts = 0) => ({
+type SamplePull = Record<string, unknown>;
+const samplePull = (number: number, title: string, over: SamplePull = {}): SamplePull => ({
+  number,
+  title,
+  url: `https://github.com/octo-org/sample/pull/${number}`,
+  head: "feature/sample",
+  base: "main",
+  author: "octo-sample",
+  authorIsBot: false,
+  draft: false,
+  updatedAt: `2026-12-${String(10 + (number % 18)).padStart(2, "0")}T10:00:00Z`,
+  checks: { passed: 4, failed: 0, running: 0, unknown: 0, failedNames: [] },
+  blockers: [],
+  unclear: [],
+  state: "ready",
+  ...over,
+});
+const DESIGN_PULLS = [
+  samplePull(41, "Tokens for the new colour scale", {
+    head: "feature/colour-scale",
+    author: "teammate-one",
+    state: "blocked",
+    blockers: [{ kind: "checksFailing" }, { kind: "behindBase" }],
+    checks: {
+      passed: 3,
+      failed: 7,
+      running: 0,
+      unknown: 0,
+      failedNames: [
+        "lint",
+        "visual-tests",
+        "build (windows-latest, stable, release)",
+        "build (windows-latest, beta, debug)",
+        "integration (sample-project-with-a-long-name)",
+      ],
+    },
+  }),
+  samplePull(38, "Rework the button focus ring for high contrast themes", {
+    head: "fix/focus-ring-high-contrast-themes",
+    state: "blocked",
+    blockers: [{ kind: "conflicts" }, { kind: "changesRequested" }],
+  }),
+  samplePull(44, "Date picker keyboard support", {
+    head: "feature/date-picker-keys",
+    state: "blocked",
+    blockers: [{ kind: "checksRunning" }],
+    checks: { passed: 2, failed: 0, running: 2, unknown: 0, failedNames: [] },
+  }),
+  samplePull(43, "Icon set refresh", {
+    head: "feature/icons",
+    state: "unclear",
+    unclear: [{ kind: "stillChecking" }],
+  }),
+  samplePull(40, "Document spacing tokens", { head: "docs/spacing" }),
+  samplePull(45, "Bump the build tooling", {
+    head: "deps/build-tooling",
+    author: "app/dependabot",
+    authorIsBot: true,
+    state: "draft",
+    draft: true,
+    blockers: [{ kind: "draft" }],
+    checks: { passed: 0, failed: 0, running: 0, unknown: 0, failedNames: [] },
+  }),
+];
+const pr = (open: number, failing = 0, running = 0, drafts = 0, pulls: SamplePull[] = []) => ({
   state: "ok",
-  repo: { owner: "octo-org", name: "sample" },
+  repo: { owner: "octo-org", name: `sample-${open}-${pulls.length}` },
   prs: { open, more: false, drafts, failing, running, unknown: 0 },
+  pulls,
 });
 const SAMPLE_GITHUB_BY_NAME: Record<string, object> = {
   "api-gateway": pr(0),
-  "design-system": pr(3, 1, 1, 1),
-  "design-system-feature-a-very-long-worktree-folder-name": pr(3, 1, 1, 1),
+  "design-system": pr(6, 1, 1, 1, DESIGN_PULLS),
+  "design-system-feature-a-very-long-worktree-folder-name": pr(6, 1, 1, 1, DESIGN_PULLS),
   "mobile-app": { state: "notGithub" },
   notes: {
     state: "failed",
     title: "Couldn't reach GitHub",
-    action: "Check your connection; Overlook tries again in a few minutes, or press Scan again.",
+    action: "Check your connection; Overlook tries again in a few minutes, or press F5 to refresh.",
     offline: true,
   },
-  website: pr(1),
+  website: pr(1, 0, 0, 0, [
+    samplePull(7, "Contact form sends a copy to the sender", {
+      head: "feature/contact-copy",
+      state: "blocked",
+      blockers: [{ kind: "reviewRequired" }],
+    }),
+  ]),
 };
 
 async function open(
@@ -127,7 +199,7 @@ async function open(
     text?: string;
     folders?: unknown[];
     repos?: unknown;
-    screen?: "setup" | "repos";
+    screen?: "setup" | "repos" | "pulls";
   } = {},
 ) {
   await page.addInitScript(
@@ -189,6 +261,8 @@ async function open(
   await page.goto("/");
   if ((opts.screen ?? "setup") === "setup") {
     await page.getByRole("button", { name: "Setup" }).click();
+  } else if (opts.screen === "pulls") {
+    await page.getByRole("button", { name: "Pull requests" }).click();
   }
 }
 
@@ -251,7 +325,7 @@ test("repos: list with status", async ({ page }) => {
   await open(page, { ok: ALL_GOOD }, { screen: "repos" });
   await expect(page.getByRole("heading", { name: "website" })).toBeVisible();
   await expect(page.getByText("Upstream deleted")).toBeVisible();
-  await expect(page.getByText("3 open PRs").first()).toBeVisible();
+  await expect(page.getByText("6 open PRs").first()).toBeVisible();
   await expect(page.getByText("Not on GitHub")).toBeVisible();
   await expect(page.getByText("No upstream", { exact: true })).toBeVisible();
   await expect(page.locator(".tag", { hasText: "Worktree" })).toBeVisible();
@@ -305,6 +379,73 @@ test("repos: 200% text still fits", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "website" })).toBeVisible();
   await expectNoOverflow(page);
   await page.screenshot(shot("repos-text-200"));
+});
+
+test("pulls: grouped with what blocks each, dark", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "pulls" });
+  await expect(page.getByText(/7 failing: lint, visual-tests/)).toBeVisible();
+  await expect(page.getByText("Conflicts with main")).toBeVisible();
+  await expect(page.getByText("GitHub is still checking")).toBeVisible();
+  // The worktree's copy of the same GitHub repository isn't listed twice.
+  await expect(page.getByText("Tokens for the new colour scale")).toHaveCount(1);
+  // The offline repository with no earlier reading is listed, not hidden.
+  await expect(page.getByText(/couldn't be read/)).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("pulls-dark"));
+  await page.locator(".content").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(page.getByText("Bump the build tooling")).toBeVisible();
+  await page.screenshot(shot("pulls-dark-bottom"));
+});
+
+test("pulls: light", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "pulls", theme: "light" });
+  await expect(page.getByText(/7 failing: lint, visual-tests/)).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("pulls-light"));
+});
+
+test("pulls: Mine and search", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "pulls" });
+  await page.getByRole("button", { name: "Mine" }).click();
+  await expect(page.getByText("Tokens for the new colour scale")).toHaveCount(0);
+  await expect(page.getByText("Document spacing tokens")).toBeVisible();
+  await page.getByRole("searchbox").fill("zzz");
+  await expect(page.getByText("No pull requests match")).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("pulls-no-match"));
+});
+
+test("pulls: 200% text still fits", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "pulls", text: "200%" });
+  await expect(page.getByText(/7 failing: lint, visual-tests/)).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("pulls-text-200"));
+});
+
+test("pulls: nothing on GitHub", async ({ page }) => {
+  await open(
+    page,
+    { ok: ALL_GOOD },
+    {
+      screen: "pulls",
+      repos: {
+        ...SAMPLE_REPOS,
+        repos: SAMPLE_REPOS.repos.filter((r) => r.name === "mobile-app"),
+      },
+    },
+  );
+  await expect(page.getByText("None of your repositories are on GitHub")).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("pulls-none-on-github"));
+});
+
+test("keyboard: the Pull requests screen", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "pulls" });
+  await expect(page.getByText("Conflicts with main")).toBeVisible();
+  const reached = await tabThrough(page, 25);
+  for (const name of ["Pull requests", "Refresh", "Mine"]) expect(reached).toContain(name);
+  expect(reached.some((n) => n === "INPUT" || n.includes("Search"))).toBe(true);
+  expect(reached.some((n) => n.startsWith("About Blocked"))).toBe(true);
 });
 
 test("folders: empty state", async ({ page }) => {

@@ -93,6 +93,7 @@ fn everything_working() {
             label: "Signed in as octo-sample".into()
         }
     );
+    assert_eq!(report.login.as_deref(), Some("octo-sample"));
     assert_eq!(report.checked_at, 1_700_000_000);
 }
 

@@ -24,7 +24,7 @@ vi.mock("@tauri-apps/api/core", () => ({
             : invoke(cmd, args),
 }));
 
-function renderApp(initialRoute: "setup" | "repos" = "setup") {
+function renderApp(initialRoute: "setup" | "repos" | "pulls" = "setup") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<App client={client} initialRoute={initialRoute} />);
 }
@@ -61,6 +61,7 @@ const allGood: ToolsReport = {
   git: { state: "ok", label: "Git 2.51.1" },
   gh: { state: "ok", label: "GitHub CLI 2.92.0" },
   signIn: { state: "ok", label: "Signed in as octo-sample" },
+  login: "octo-sample",
   checkedAt: 1_700_000_000,
 };
 
@@ -548,7 +549,8 @@ describe("GitHub on the cards", () => {
     await show({
       state: "failed",
       title: "Couldn't reach GitHub",
-      action: "Check your connection; Overlook tries again in a few minutes, or press Scan again.",
+      action:
+        "Check your connection; Overlook tries again in a few minutes, or press F5 to refresh.",
       offline: true,
     });
     expect(screen.getByText("GitHub unreachable")).toBeTruthy();
@@ -678,5 +680,201 @@ describe("GitHub on the cards", () => {
     renderApp("repos");
     expect(await screen.findByText(/· GitHub unreachable/)).toBeTruthy();
     expect(screen.queryByText(/GitHub data from/)).toBeNull();
+  });
+});
+
+describe("Pull requests screen", () => {
+  const twoRepos = {
+    repos: [
+      { path: "C:\\Sample\\app", name: "app", kind: "main", folder: "C:\\Sample" },
+      { path: "C:\\Sample\\site", name: "site", kind: "main", folder: "C:\\Sample" },
+    ],
+    problems: [],
+    truncated: [],
+    folders: 1,
+    scannedAt: 1767000000,
+  };
+  const pull = (over: object) => ({
+    number: 1,
+    title: "A change",
+    url: "https://github.com/octo-org/app/pull/1",
+    head: "feature/x",
+    base: "main",
+    author: "octo-sample",
+    authorIsBot: false,
+    draft: false,
+    updatedAt: "2026-12-29T10:00:00Z",
+    checks: { passed: 2, failed: 0, running: 0, unknown: 0, failedNames: [] },
+    blockers: [],
+    unclear: [],
+    state: "ready",
+    ...over,
+  });
+  const ok = (pulls: object[]) => ({
+    state: "ok",
+    repo: { owner: "octo-org", name: "x" },
+    prs: { open: pulls.length, more: false, drafts: 0, failing: 0, running: 0, unknown: 0 },
+    pulls,
+  });
+  const offline = {
+    state: "failed",
+    title: "Couldn't reach GitHub",
+    action: "Check your connection.",
+    offline: true,
+  };
+  const appPulls = [
+    pull({ number: 11, title: "Add search" }),
+    pull({
+      number: 12,
+      title: "Fix login",
+      author: "someone-else",
+      state: "blocked",
+      blockers: [{ kind: "checksFailing" }, { kind: "behindBase" }],
+      checks: { passed: 1, failed: 1, running: 0, unknown: 0, failedNames: ["lint"] },
+    }),
+    pull({
+      number: 13,
+      title: "New flow",
+      state: "unclear",
+      unclear: [{ kind: "stillChecking" }],
+    }),
+    pull({
+      number: 14,
+      title: "Bump deps",
+      author: "app/dependabot",
+      authorIsBot: true,
+      state: "draft",
+      draft: true,
+      blockers: [{ kind: "draft" }],
+    }),
+  ];
+  const showPulls = async (github: { path: string; github: object }[]) => {
+    repos.mockResolvedValue(twoRepos);
+    githubFn.mockResolvedValue({ repos: github, fetchedAt: 1767000000 });
+    renderApp("pulls");
+    await screen.findByRole("heading", { name: "Pull requests", level: 1 });
+  };
+
+  it("groups pull requests by state and says what blocks each in words", async () => {
+    await showPulls([
+      { path: "C:\\Sample\\app", github: ok(appPulls) },
+      { path: "C:\\Sample\\site", github: { state: "notGithub" } },
+    ]);
+    const titles = (await screen.findAllByRole("heading", { level: 2 })).map((h) => h.textContent);
+    expect(titles).toEqual([
+      expect.stringContaining("Blocked"),
+      expect.stringContaining("Not sure yet"),
+      expect.stringContaining("Ready to merge"),
+      expect.stringContaining("Drafts"),
+    ]);
+    const blocked = within(screen.getByRole("region", { name: /Blocked/ }));
+    expect(blocked.getByText("Fix login")).toBeTruthy();
+    expect(blocked.getByText("Failing: lint")).toBeTruthy();
+    expect(blocked.getByText("Behind main")).toBeTruthy();
+    // "Still checking" is never shown as ready.
+    const unclear = within(screen.getByRole("region", { name: /Not sure yet/ }));
+    expect(unclear.getByText("New flow")).toBeTruthy();
+    expect(unclear.getByText("GitHub is still checking")).toBeTruthy();
+    const ready = within(screen.getByRole("region", { name: /Ready to merge/ }));
+    expect(ready.queryByText("New flow")).toBeNull();
+    expect(ready.getByText("Add search")).toBeTruthy();
+    expect(screen.getByText("bot")).toBeTruthy();
+    expect(screen.getByText(/4 open pull requests/)).toBeTruthy();
+  });
+
+  it("filters by search and by your own pull requests", async () => {
+    invoke.mockResolvedValue(allGood);
+    await showPulls([{ path: "C:\\Sample\\app", github: ok(appPulls) }]);
+    await screen.findByText("Add search");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search pull requests" }), {
+      target: { value: "login" },
+    });
+    expect(screen.getByText("Fix login")).toBeTruthy();
+    expect(screen.queryByText("Add search")).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+    const mine = screen.getByRole("button", { name: "Mine" });
+    await waitFor(() => expect(mine.getAttribute("aria-disabled")).toBe("false"));
+    fireEvent.click(mine);
+    expect(mine.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByText("Fix login")).toBeNull();
+    expect(screen.getByText("Add search")).toBeTruthy();
+    // A filter that hides pull requests always says so.
+    expect(screen.getByText("2 of 4 shown")).toBeTruthy();
+    expect(screen.getByText(/only yours/)).toBeTruthy();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "nothing-like-this" } });
+    expect(screen.getByText("No pull requests match")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByText("Fix login")).toBeTruthy();
+  });
+
+  it("Mine is unavailable while your account isn't known", async () => {
+    await showPulls([{ path: "C:\\Sample\\app", github: ok(appPulls) }]);
+    await screen.findByText("Add search");
+    const mine = screen.getByRole("button", { name: "Mine" });
+    expect(mine.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(mine);
+    expect(mine.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByText("Fix login")).toBeTruthy();
+  });
+
+  it("lists repositories it couldn't read, never hiding them", async () => {
+    await showPulls([
+      { path: "C:\\Sample\\app", github: ok([]) },
+      {
+        path: "C:\\Sample\\site",
+        github: {
+          state: "failed",
+          title: "GitHub doesn't show octo-org/site to your account",
+          action: "Check the repository's origin remote.",
+          offline: false,
+        },
+      },
+    ]);
+    expect(await screen.findByText(/1 repository's pull requests couldn't be read/)).toBeTruthy();
+    expect(screen.getByText(/doesn't show octo-org\/site/)).toBeTruthy();
+    // Not "No open pull requests": one repository wasn't read.
+    expect(screen.queryByText("No open pull requests")).toBeNull();
+  });
+
+  it("says when there are no open pull requests, or nothing is on GitHub", async () => {
+    await showPulls([
+      { path: "C:\\Sample\\app", github: ok([]) },
+      { path: "C:\\Sample\\site", github: ok([]) },
+    ]);
+    expect(await screen.findByText("No open pull requests")).toBeTruthy();
+    cleanup();
+    await showPulls([
+      { path: "C:\\Sample\\app", github: { state: "notGithub" } },
+      { path: "C:\\Sample\\site", github: { state: "notGithub" } },
+    ]);
+    expect(await screen.findByText("None of your repositories are on GitHub")).toBeTruthy();
+  });
+
+  it("an offline refresh here keeps the last pull requests, marked as old, on both screens", async () => {
+    await showPulls([{ path: "C:\\Sample\\app", github: ok(appPulls) }]);
+    await screen.findByText("Add search");
+    githubFn.mockResolvedValue({
+      repos: [{ path: "C:\\Sample\\app", github: offline }],
+      fetchedAt: 1767003600,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect((await screen.findAllByText(/Offline · from/)).length).toBe(4);
+    expect(screen.getByText("Add search")).toBeTruthy();
+    expect(screen.getByText(/GitHub unreachable/)).toBeTruthy();
+    // The Repositories screen mounts with the offline reading already
+    // cached and still shows the earlier counts, marked as old.
+    statuses.mockResolvedValue({ repos: [], checkedAt: 1767003600 });
+    fireEvent.click(screen.getByRole("button", { name: "Repositories" }));
+    expect(await screen.findByText(/Offline · from/)).toBeTruthy();
+    expect(screen.getByText("4 open PRs")).toBeTruthy();
+  });
+
+  it("is reached with Ctrl+2 and its title takes focus", async () => {
+    await showPulls([{ path: "C:\\Sample\\app", github: ok(appPulls) }]);
+    fireEvent.keyDown(window, { key: "3", ctrlKey: true });
+    await screen.findByRole("heading", { name: "Setup", level: 1 });
+    fireEvent.keyDown(window, { key: "2", ctrlKey: true });
+    const title = await screen.findByRole("heading", { name: "Pull requests", level: 1 });
+    await waitFor(() => expect(document.activeElement).toBe(title));
   });
 });

@@ -95,6 +95,17 @@ pub fn parse_auth_status(stdout: &str) -> Result<Auth, String> {
     })
 }
 
+/// The login of the active github.com account in `gh auth status --json
+/// hosts`, whatever its state (offline, the account is still known). Used
+/// to pick out your own pull requests; never a token.
+pub fn active_login(stdout: &str) -> Option<String> {
+    let parsed: StatusJson = serde_json::from_str(stdout).ok()?;
+    let accounts = parsed.hosts.get("github.com")?;
+    let acc = accounts.iter().find(|a| a.active).or(accounts.first())?;
+    let login = acc.login.trim();
+    (!login.is_empty()).then(|| login.to_string())
+}
+
 /// One short line for the UI. gh's error can hold a whole HTTP body.
 fn summarize_error(error: &str) -> String {
     if error.contains("401") || error.to_ascii_lowercase().contains("bad credentials") {
@@ -129,6 +140,20 @@ fn looks_offline(error: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_login_whatever_the_state() {
+        let ok = r#"{"hosts":{"github.com":[
+          {"state":"success","active":false,"login":"other-account"},
+          {"state":"timeout","active":true,"login":"octo-sample"}]}}"#;
+        assert_eq!(active_login(ok), Some("octo-sample".into()));
+        assert_eq!(active_login(r#"{"hosts":{}}"#), None);
+        assert_eq!(
+            active_login(r#"{"hosts":{"github.com":[{"state":"success","login":" "}]}}"#),
+            None
+        );
+        assert_eq!(active_login("not json"), None);
+    }
 
     #[test]
     fn git_version() {
