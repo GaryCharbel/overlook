@@ -184,6 +184,7 @@ pub fn scan_folder_with(folder: &Path, max_visits: usize) -> Scan {
     }
     scan.repos
         .sort_by_key(|r| r.path.to_string_lossy().to_lowercase());
+    link_worktrees(&mut scan.repos);
     scan
 }
 
@@ -222,5 +223,30 @@ pub fn scan_folders(folders: &[PathBuf]) -> Scan {
     }
     all.repos
         .sort_by_key(|r| r.path.to_string_lossy().to_lowercase());
+    link_worktrees(&mut all.repos);
     all
+}
+
+/// Points each worktree's `main` at the scanned repository it belongs to,
+/// in that repository's own spelling. Git records the main folder's full
+/// path; the scan may reach the same folder by another spelling (an 8.3
+/// short name like `RUNNER~1`, a junction, another letter case). Both are
+/// resolved on disk to compare. A main that matches no scanned repository is
+/// kept as Git wrote it.
+fn link_worktrees(repos: &mut [FoundRepo]) {
+    use crate::sources::status::real_path;
+    let key = |p: &Path| real_path(p).map(|r| r.to_string_lossy().to_lowercase());
+    let mains: Vec<(String, PathBuf)> = repos
+        .iter()
+        .filter(|r| r.kind == RepoKind::Main)
+        .filter_map(|r| key(&r.path).map(|k| (k, r.path.clone())))
+        .collect();
+    for r in repos.iter_mut() {
+        let Some(main) = &r.main else { continue };
+        if let Some(k) = key(main)
+            && let Some((_, path)) = mains.iter().find(|(mk, _)| *mk == k)
+        {
+            r.main = Some(path.clone());
+        }
+    }
 }
