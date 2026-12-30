@@ -1078,6 +1078,15 @@ describe("Branches screen", () => {
     expect(localStorage.getItem("overlook.branchesRepo")).toBe("C:\\Sample\\site");
   });
 
+  it("a remembered repository that's gone falls back to the first one", async () => {
+    localStorage.setItem("overlook.branchesRepo", "C:\\Gone\\old");
+    await showBranches(reading());
+    await waitFor(() =>
+      expect(branchesFn).toHaveBeenCalledWith("repo_branches", { path: "C:\\Sample\\app" }),
+    );
+    expect(branchesFn).not.toHaveBeenCalledWith("repo_branches", { path: "C:\\Gone\\old" });
+  });
+
   it("a repository's name on Repositories opens its branches", async () => {
     repos.mockResolvedValue(twoRepos);
     branchesFn.mockResolvedValue(reading());

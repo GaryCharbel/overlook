@@ -42,7 +42,8 @@ export function placeLabel(b: Branch, githubKnown: boolean): Label {
 function vsGithubLabel(v: VsGithub | null): { tip: string; status?: Status } {
   if (!v || v.kind === "notTracking") {
     return {
-      tip: "On this PC and GitHub; this PC's copy doesn't track GitHub's, so how they compare isn't known.",
+      tip: "On this PC and GitHub, but this PC's copy doesn't track GitHub's, so whether they hold the same commits isn't known. Push it with `git push -u` to track it.",
+      status: "unknown",
     };
   }
   if (v.kind === "unknown") {
@@ -75,7 +76,10 @@ export function mergedLabel(m: Merged, bases: Bases): Label {
     case "base":
       return {
         text: "Base branch",
-        tip: `One of the branches others are compared with (${into}, ${bases.mainName}).`,
+        tip:
+          bases.workingRef === bases.mainRef
+            ? `The branch others are compared with (${into}).`
+            : `One of the branches others are compared with (${into} and ${bases.mainName}).`,
       };
     case "noCommitsOfItsOwn":
       return {
@@ -114,10 +118,11 @@ export function mainLabel(b: Branch, bases: Bases): Label | null {
   if (b.reachedMain === false) return { text: "Not on main" };
   return {
     text: "—",
-    tip:
-      b.merged.kind === "byPullRequest" || b.merged.kind === "pullRequestDiffers"
-        ? "Merged by a pull request, so whether its work reached main can't be told from Git."
-        : "Couldn't be told.",
+    ...(b.merged.kind === "byPullRequest" || b.merged.kind === "pullRequestDiffers"
+      ? {
+          tip: "Merged by a pull request, so whether its work reached main can't be told from Git.",
+        }
+      : { tip: `Git couldn't compare it with ${bases.mainName}.`, status: "unknown" as const }),
   };
 }
 

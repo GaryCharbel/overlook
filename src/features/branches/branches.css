@@ -65,11 +65,12 @@
 .sort-button:hover {
   color: var(--text);
 }
+/* The arrow is decoration (aria-sort says the order): empty alt text. */
 th[aria-sort="ascending"] .sort-button::after {
-  content: " ↑";
+  content: " ▲" / "";
 }
 th[aria-sort="descending"] .sort-button::after {
-  content: " ↓";
+  content: " ▼" / "";
 }
 
 .branch-table {
@@ -79,36 +80,49 @@ th[aria-sort="descending"] .sort-button::after {
    run into the next column. */
 .branch-table thead th {
   white-space: normal;
+  overflow-wrap: normal;
   vertical-align: bottom;
 }
 .br-col-name {
-  width: 25%;
+  width: 24%;
 }
 .br-col-where {
-  width: 14%;
+  width: 13%;
 }
 .br-col-merged {
   width: 16%;
 }
 .br-col-main {
-  width: 11%;
-}
-.br-col-vs {
   width: 10%;
 }
+.br-col-vs {
+  width: 9%;
+}
 .br-col-commit {
-  width: 24%;
+  width: 17%;
+}
+.br-col-when {
+  width: 11%;
 }
 .branch-table th[scope="row"] {
   font-weight: 400;
 }
+/* One line per branch: long names and subjects are cut with an ellipsis
+   (the full text is in the row and its tooltip). */
 .br-name {
   display: flex;
   align-items: baseline;
   gap: var(--space-1);
+  min-width: 0;
   color: var(--text);
   font-family: var(--font-mono);
   font-weight: 700;
+}
+.br-name-text,
+.br-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .br-name svg {
   flex: none;
@@ -128,4 +142,7 @@ th[aria-sort="descending"] .sort-button::after {
   display: block;
   color: var(--text);
   font-weight: 600;
+}
+.branch-table .cell-muted {
+  white-space: nowrap;
 }

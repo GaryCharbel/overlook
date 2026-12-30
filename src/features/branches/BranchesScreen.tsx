@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { FolderSearch, GitBranch, RefreshCw, Search, Settings2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { branchesKey, useRepoBranches, type Branch, type BranchesInfo } from "../../api/branches";
 import { CoreError } from "../../api/core";
 import { useRepos } from "../../api/repos";
@@ -15,7 +15,7 @@ import {
   RichText,
 } from "../../ui/components";
 import { Hint, plural } from "../../ui/hint";
-import { formatWhen } from "../../ui/time";
+import { formatDay, formatWhen } from "../../ui/time";
 import {
   filterBranches,
   mainLabel,
@@ -58,7 +58,15 @@ export function BranchesScreen({
   const list = repos.data?.repos ?? [];
   // The remembered repository, or the first one when it's gone.
   const path = list.some((r) => r.path === repoPath) ? repoPath : (list[0]?.path ?? null);
-  const branches = useRepoBranches(path);
+  // Read a newly picked repository after a short pause, so arrowing through
+  // the picker doesn't queue one full read per repository passed.
+  const [readPath, setReadPath] = useState(path);
+  useEffect(() => {
+    if (path === readPath) return;
+    const t = setTimeout(() => setReadPath(path), readPath === null ? 0 : 300);
+    return () => clearTimeout(t);
+  }, [path, readPath]);
+  const branches = useRepoBranches(readPath);
   const [query, setQuery] = useState("");
   const [place, setPlace] = useState<PlaceFilter>("all");
   const [notMerged, setNotMerged] = useState(false);
@@ -83,7 +91,9 @@ export function BranchesScreen({
     setInWorktree(false);
   };
   const refresh = () => {
-    if (path) void client.invalidateQueries({ queryKey: branchesKey(path) });
+    // A read already under way isn't started again.
+    if (!readPath || branches.isFetching) return;
+    void client.invalidateQueries({ queryKey: branchesKey(readPath) }, { cancelRefetch: false });
   };
   const sortBy = (key: SortKey) =>
     setSort((s) =>
@@ -143,7 +153,7 @@ export function BranchesScreen({
         />
       </Card>
     );
-  } else if (branches.isPending) {
+  } else if (branches.isPending || readPath !== path) {
     body = (
       <Card>
         <LoadingRows rows={6} label="Reading the branches" />
@@ -203,6 +213,7 @@ export function BranchesScreen({
                 {twoBases && <col className="br-col-main" />}
                 <col className="br-col-vs" />
                 <col className="br-col-commit" />
+                <col className="br-col-when" />
               </colgroup>
               <thead>
                 <tr>
@@ -219,9 +230,10 @@ export function BranchesScreen({
                       vs {bases.workingName}
                     </button>
                   </th>
+                  <th scope="col">Last commit</th>
                   <th scope="col" aria-sort={ariaSort("updated")}>
                     <button type="button" className="sort-button" onClick={() => sortBy("updated")}>
-                      Last commit
+                      Updated
                     </button>
                   </th>
                 </tr>
@@ -273,9 +285,10 @@ export function BranchesScreen({
             <span className="br-repo-label">Repository</span>
             <select value={path ?? ""} onChange={(e) => onPickRepo(e.target.value)}>
               {list.map((r) => (
-                <option key={r.path} value={r.path}>
+                <option key={r.path} value={r.path} title={r.path}>
                   {r.name}
                   {r.kind === "worktree" ? " (worktree)" : ""}
+                  {list.filter((o) => o.name === r.name).length > 1 ? ` · ${r.folder}` : ""}
                 </option>
               ))}
             </select>
@@ -301,7 +314,7 @@ export function BranchesScreen({
                 aria-pressed={place === p.value}
                 onClick={() => setPlace(p.value)}
               >
-                {p.label}
+                {p.value === "local" && data && !data.list.githubKnown ? "This PC" : p.label}
               </button>
             ))}
           </div>
@@ -402,12 +415,13 @@ function BranchRow({
   const main = mainLabel(b, bases);
   const wt = worktreeLabel(b);
   const vs = vsWorkingText(b);
+  const commits = (n: number) => `${n} commit${n === 1 ? "" : "s"}`;
   return (
     <tr>
       <th scope="row">
-        <span className="br-name">
+        <span className="br-name" title={b.name}>
           <GitBranch aria-hidden size="0.95em" />
-          {b.name}
+          <span className="br-name-text">{b.name}</span>
         </span>
         {b.current && <span className="br-here">checked out here</span>}
         {wt && (
@@ -419,10 +433,11 @@ function BranchRow({
       <td>
         <span className="marks">
           <Cell label={place} />
+          {/* The counts are in the Where label's tooltip already. */}
           {arrows && (
-            <Hint tip={place.tip ?? ""}>
-              <span className="mark mark-warning cell-num">{arrows}</span>
-            </Hint>
+            <span className="mark mark-warning cell-num" aria-hidden>
+              {arrows}
+            </span>
           )}
         </span>
       </td>
@@ -431,20 +446,28 @@ function BranchRow({
       </td>
       {twoBases && <td>{main ? <Cell label={main} /> : null}</td>}
       <td className="cell-num">
-        {vs ? (
+        {vs && b.vsWorking ? (
           <Hint
-            tip={`${b.vsWorking?.ahead ?? 0} commits not in ${bases.workingName}; ${b.vsWorking?.behind ?? 0} in ${bases.workingName} not here.`}
+            tip={`${commits(b.vsWorking.ahead)} not in ${bases.workingName}; ${commits(b.vsWorking.behind)} in ${bases.workingName} not here.`}
           >
             <span className="mark mark-quiet">{vs}</span>
           </Hint>
         ) : null}
       </td>
       <td>
-        <span className="br-subject">{b.lastCommit.subject || "(no message)"}</span>
-        <span className="cell-muted">
-          {b.lastCommit.author}
-          {b.lastCommit.at !== null && ` · ${formatWhen(b.lastCommit.at)}`}
+        <span
+          className="br-subject"
+          title={`${b.lastCommit.subject}${b.lastCommit.author ? ` · ${b.lastCommit.author}` : ""}`}
+        >
+          {b.lastCommit.subject || "(no message)"}
         </span>
+      </td>
+      <td className="cell-muted">
+        {b.lastCommit.at !== null ? (
+          <span title={formatWhen(b.lastCommit.at)}>{formatDay(b.lastCommit.at)}</span>
+        ) : (
+          <Mark status="unknown" label="Unknown" />
+        )}
       </td>
     </tr>
   );

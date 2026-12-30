@@ -48,6 +48,9 @@ describe("branch words", () => {
     expect(placeLabel(ahead, true).tip).toMatch(/2 commits not pushed; 1 commit on GitHub/);
     expect(syncArrows(ahead)).toBe("↑2 ↓1");
     expect(syncArrows(br())).toBe("");
+    // Not tracking GitHub's copy: unknown, never a quiet "in sync" Both.
+    expect(placeLabel(br({ vsGithub: { kind: "notTracking" } }), true).status).toBe("unknown");
+    expect(placeLabel(br(), true).status).toBeUndefined();
   });
 
   it("says every merged state in words, unknown never fine", () => {
@@ -80,6 +83,8 @@ describe("branch words", () => {
         ?.tip,
     ).toMatch(/can't be told/);
     expect(mainLabel(br(), { ...bases, workingRef: bases.mainRef })).toBeNull();
+    // Not compared (not a pull request merge): unknown, not a quiet dash.
+    expect(mainLabel(br({ reachedMain: null }), bases)?.status).toBe("unknown");
     expect(vsWorkingText(br())).toBe("↑2 ↓1");
     expect(vsWorkingText(br({ vsWorking: { ahead: 0, behind: 0 } }))).toBe("even");
     expect(vsWorkingText(br({ vsWorking: null }))).toBe("");

@@ -277,7 +277,9 @@ export function ReposScreen({
                                 onClick={() => onOpenBranches?.(r.path)}
                               >
                                 {r.name}
-                                <span className="visually-hidden">: show its branches</span>
+                                <span className="visually-hidden">
+                                  {sharedNames.has(r.name) ? ` (${r.path})` : ""}: show its branches
+                                </span>
                               </button>
                             </Tooltip>
                             {sharedNames.has(r.name) && (

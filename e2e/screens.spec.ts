@@ -603,7 +603,7 @@ test("keyboard: the Branches screen", async ({ page }) => {
   await open(page, { ok: ALL_GOOD }, { screen: "branches" });
   await expect(page.getByText("Merged (PR #44)")).toBeVisible();
   const reached = await tabThrough(page, 30);
-  for (const name of ["Refresh", "All", "Not merged", "In a worktree", "Branch", "Last commit"]) {
+  for (const name of ["Refresh", "All", "Not merged", "In a worktree", "Branch", "Updated"]) {
     expect(reached).toContain(name);
   }
   expect(reached.some((n) => n === "Search branches")).toBe(true);
