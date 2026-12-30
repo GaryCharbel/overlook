@@ -9,10 +9,12 @@ use serde::Serialize;
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::core::branches::BranchList;
 use crate::core::discovery::RepoKind;
 use crate::core::github::{GithubRepo, PrSummary};
 use crate::core::pulls::{PullRequest, is_pull_url};
 use crate::core::status::{Head, Upstream};
+use crate::sources::branches::{BranchesReading, Fetched, MergedPrs, read_repo_branches};
 use crate::sources::discovery::scan_folders;
 use crate::sources::github::{GithubReading, read_github_all};
 use crate::sources::runner::Runner;
@@ -475,4 +477,112 @@ pub async fn pull_open(url: String, app: tauri::AppHandle) -> Result<(), Command
             title: format!("Windows couldn't open the browser ({e})"),
             action: "Check that a default browser is set in Windows Settings > Apps > Default apps, then try again.".into(),
         })
+}
+
+/// A repository's branches, as the screen gets them. Field names are
+/// camelCase in every variant (`rename_all` alone only renames variants).
+#[derive(Debug, Clone, Serialize)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum BranchesInfo {
+    Ok {
+        list: BranchList,
+        fetched: Fetched,
+        merged_prs: MergedPrs,
+        /// Unix seconds of this reading.
+        read_at: u64,
+    },
+    Failed {
+        title: String,
+        action: String,
+    },
+}
+
+/// One branch read at a time: each reads one repository through git and gh.
+static BRANCHES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The branches of one repository. Same folder boundary as repos_status: a
+/// path outside the chosen folders is refused without running git or gh.
+#[tauri::command]
+pub async fn repo_branches(
+    path: String,
+    store: State<'_, SharedSettings>,
+    runner: State<'_, SharedRunner>,
+) -> Result<BranchesInfo, CommandError> {
+    let store = Arc::clone(&store);
+    let runner = Arc::clone(&runner);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one_at_a_time = BRANCHES.lock().unwrap_or_else(|e| e.into_inner());
+        let folders = store.load()?.folders;
+        let checked = check_paths(&folders, std::slice::from_ref(&path));
+        let Some(Checked::Allowed { real, .. }) = checked.into_iter().next() else {
+            return Ok(BranchesInfo::Failed {
+                title: "This folder isn't there any more, or isn't in your folders".into(),
+                action: "Press F5 to refresh the list.".into(),
+            });
+        };
+        Ok(match read_repo_branches(runner.as_ref(), &real) {
+            BranchesReading::Ok {
+                list,
+                fetched,
+                merged_prs,
+            } => BranchesInfo::Ok {
+                list,
+                fetched,
+                merged_prs,
+                read_at: now_unix(),
+            },
+            BranchesReading::Failed { title, action } => BranchesInfo::Failed { title, action },
+        })
+    })
+    .await
+    .map_err(|e| stopped("Reading the branches", e))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::branches::{Bases, BranchList};
+
+    /// Review finding on PR #42: field names inside the variants must be
+    /// camelCase, as the screen reads them.
+    #[test]
+    fn branches_reply_uses_the_screens_field_names() {
+        let reply = BranchesInfo::Ok {
+            list: BranchList {
+                bases: Bases {
+                    working_name: "develop".into(),
+                    working_ref: "refs/remotes/origin/develop".into(),
+                    main_name: "main".into(),
+                    main_ref: "refs/remotes/origin/main".into(),
+                },
+                branches: vec![],
+                unparsed: 0,
+                github_known: true,
+            },
+            fetched: Fetched::At { at: 5 },
+            merged_prs: MergedPrs::Failed {
+                title: "t".into(),
+                action: "a".into(),
+                offline: true,
+            },
+            read_at: 9,
+        };
+        let v = serde_json::to_value(&reply).unwrap();
+        assert_eq!(v["state"], "ok");
+        assert_eq!(v["readAt"], 9);
+        assert_eq!(v["fetched"], serde_json::json!({"kind": "at", "at": 5}));
+        assert_eq!(
+            v["mergedPrs"],
+            serde_json::json!({"state": "failed", "title": "t", "action": "a", "offline": true})
+        );
+        assert_eq!(v["list"]["githubKnown"], true);
+        let v = serde_json::to_value(MergedPrs::Read { complete: false }).unwrap();
+        assert_eq!(v, serde_json::json!({"state": "read", "complete": false}));
+        let v = serde_json::to_value(Fetched::Never).unwrap();
+        assert_eq!(v, serde_json::json!({"kind": "never"}));
+    }
 }

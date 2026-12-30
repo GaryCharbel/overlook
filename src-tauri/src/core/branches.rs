@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The branches everything is compared with. `working` is where work is
 /// merged first (develop when the repository has one), `main` is what is
@@ -82,6 +82,9 @@ pub fn branch_format(bases: &Bases) -> String {
     f
 }
 
+/// The fields asked of `gh pr list --state merged --json`.
+pub const MERGED_PR_FIELDS: &str = "number,headRefName,headRefOid,isCrossRepository";
+
 /// A pull request GitHub says was merged, for squash-merge detection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergedPr {
@@ -90,6 +93,45 @@ pub struct MergedPr {
     pub head: String,
     /// The branch's last commit when it was merged.
     pub head_oid: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MergedPrJson {
+    number: u64,
+    #[serde(default)]
+    head_ref_name: Option<String>,
+    #[serde(default)]
+    head_ref_oid: Option<String>,
+    /// From a fork: its branch name says nothing about this repository's.
+    #[serde(default)]
+    is_cross_repository: bool,
+}
+
+/// Reads `gh pr list --state merged --json <MERGED_PR_FIELDS>`. Pull
+/// requests from forks, and entries without a branch name or commit, are
+/// skipped (they can't match this repository's branches).
+/// Also returns how many entries GitHub sent (before skipping), so the
+/// reader can tell a list cut at its limit.
+pub fn parse_merged_prs(stdout: &str) -> Result<(Vec<MergedPr>, usize), String> {
+    let raw: Vec<MergedPrJson> = serde_json::from_str(stdout).map_err(|e| {
+        format!("GitHub's list of merged pull requests wasn't in the expected form ({e})")
+    })?;
+    let sent = raw.len();
+    let prs = raw
+        .into_iter()
+        .filter(|p| !p.is_cross_repository)
+        .filter_map(|p| {
+            let head = p.head_ref_name.filter(|h| !h.is_empty())?;
+            let head_oid = p.head_ref_oid.filter(|o| !o.is_empty())?;
+            Some(MergedPr {
+                number: p.number,
+                head,
+                head_oid,
+            })
+        })
+        .collect();
+    Ok((prs, sent))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1038,6 +1080,27 @@ mod tests {
                 behind: 0
             })
         );
+    }
+
+    #[test]
+    fn reads_merged_pull_requests() {
+        let prs = parse_merged_prs(
+            r#"[{"number":12,"headRefName":"feat/a","headRefOid":"abc"},
+                {"number":11,"headRefName":"","headRefOid":"def"},
+                {"number":10,"headRefName":"feat/b","headRefOid":null},
+                {"number":9,"headRefName":"feat/a","headRefOid":"fff","isCrossRepository":true}]"#,
+        )
+        .unwrap();
+        assert_eq!(prs.1, 4, "entries sent, before skipping");
+        assert_eq!(
+            prs.0,
+            vec![MergedPr {
+                number: 12,
+                head: "feat/a".into(),
+                head_oid: "abc".into()
+            }]
+        );
+        assert!(parse_merged_prs("nope").is_err());
     }
 
     #[test]
