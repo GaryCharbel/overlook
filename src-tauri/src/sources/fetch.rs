@@ -1,8 +1,9 @@
 //! The Fetch button: `git fetch --quiet --prune --no-tags
-//! --no-auto-maintenance origin` for one repository. The only command
-//! Overlook runs that updates anything, and only GitHub's branches as
-//! remote-tracking refs (decision 13). Nothing else in the repository
-//! changes.
+//! --no-auto-maintenance --no-recurse-submodules --refmap= origin
+//! +refs/heads/*:refs/remotes/origin/*` (`core::policy::FETCH_ARGS`) for one
+//! repository. The only command Overlook runs that updates anything
+//! (decision 13): it writes only `refs/remotes/origin/*`, plus FETCH_HEAD
+//! and the downloaded objects. No local branches, tags or submodules.
 
 use std::path::Path;
 use std::time::Duration;

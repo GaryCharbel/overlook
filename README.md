@@ -38,7 +38,7 @@ A small Windows dashboard for the state of your Git repositories at a glance. It
 
 Download `Overlook_…_x64-setup.exe` from the [latest release](https://github.com/GaryCharbel/overlook/releases/latest) and run it. It installs for your user only. The installer isn't code-signed yet, so Windows SmartScreen may warn the first time: choose **More info → Run anyway**.
 
-Overlook needs [Git for Windows](https://git-scm.com/). For pull requests and checks it also uses the [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`; without it, everything on your PC still shows.
+Overlook needs [Git for Windows](https://git-scm.com/) (2.41 or newer for the Branches screen). For pull requests and checks it also uses the [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`; without it, everything on your PC still shows.
 
 ## Why
 
@@ -58,7 +58,7 @@ Most Git apps are built for making changes, so the questions you have before cha
 No checkout, commit, merge, push, stash or delete. Every command goes through a strict allowlist of read-only Git and GitHub CLI calls, checked before anything starts; anything else is refused. The one other thing it starts is your browser, and only to open a pull request's page on github.com when you click it. Fetching happens only when you press its button, and only updates the copies of your GitHub branches on this PC (no local branches, tags or submodules); repository hooks never run.
 
 **🤝 It doesn't get in the way**<br>
-Other tools can work in the same folders. Reads take no optional locks (`GIT_OPTIONAL_LOCKS=0`), never start a file-watching daemon, and never look outside the folder they were given.
+Other tools can work in the same folders. Reads take no optional locks (`GIT_OPTIONAL_LOCKS=0`), never start a file-watching daemon, and Git only ever runs inside your chosen folders.
 
 </td>
 <td width="50%" valign="top">
@@ -86,7 +86,7 @@ flowchart LR
     SRC --> CORE[Core<br/>pure parsers and rules]
 ```
 
-- **Core** is pure Rust: the read-only policy, credential stripping, the folder rules, and parsers for what Git and the GitHub CLI print (`git status`, remotes, pull requests and checks). No processes, no files, fully unit-tested.
+- **Core** is pure Rust: the read-only policy, credential stripping, the folder rules, parsers for what Git and the GitHub CLI print (`git status`, branches, remotes, pull requests and checks), and the rules for what blocks a pull request and where a branch lives, whether it's merged and whether it reached main. No processes, no files, fully unit-tested.
 - **Sources** are the only place a process starts or a file is read. Readers are tested against temporary repositories the tests create, never real ones, with a fake GitHub CLI so tests never call GitHub. Paths are resolved before any read, so nothing outside your chosen folders is ever touched, even through a junction.
 - **The window can call only a short list of commands**, each one listed and granted on purpose. It cannot start processes, touch files or open links itself; the only link Overlook opens is a pull request's own page on github.com.
 - **Screens** never parse Git output; they get typed data and show loading, empty and error states for every view.

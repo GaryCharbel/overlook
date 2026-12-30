@@ -115,7 +115,7 @@ export function BranchesScreen({
   };
   // Fetch: the only action that updates anything (GitHub's branches as
   // remote-tracking refs). Afterwards every reading of the repository is
-  // refreshed: branches, and status and GitHub counts on Repositories.
+  // refreshed: its branches, and the status shown on Repositories.
   const fetch = useMutation({
     mutationFn: (p: string) => fetchRepo(p),
     onSettled: (_data, _error, p) => {
@@ -326,7 +326,7 @@ export function BranchesScreen({
         }
         actions={
           <>
-            <Tooltip content="Updates this repository's GitHub branches (git fetch origin --prune, no tags). Nothing else in the repository changes.">
+            <Tooltip content="Updates this repository's copies of its GitHub branches (git fetch, pinned to origin's branches; no local branches, tags or submodules).">
               <Button
                 variant="secondary"
                 icon={CloudDownload}

@@ -91,9 +91,10 @@ export function useRepoBranches(path: string | null) {
 /** Mirrors `commands::FetchInfo`. */
 export type FetchInfo = { state: "done" } | { state: "failed"; title: string; action: string };
 
-/** The Fetch button: `git fetch --quiet --prune --no-tags
- * --no-auto-maintenance origin` for one repository. Only GitHub's branches
- * (remote-tracking refs) change. */
+/** The Fetch button: `git fetch --quiet --prune --no-tags --no-auto-maintenance --no-recurse-submodules --refmap= origin +refs/heads/*:refs/remotes/origin/*`
+ * for one repository (`core::policy::FETCH_ARGS`). Only the copies of its
+ * GitHub branches (`refs/remotes/origin/*`) change, plus FETCH_HEAD and
+ * downloaded objects. */
 export function fetchRepo(path: string) {
   return call<FetchInfo>("repo_fetch", { path });
 }
