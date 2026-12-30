@@ -83,32 +83,55 @@ pub fn kind_from_git_file(contents: &str) -> Option<RepoKind> {
 }
 
 /// For a worktree's `.git` file (`gitdir: <main>/.git/worktrees/<name>`),
-/// the main repository's folder `<main>`, with the path's own separators.
-/// None for anything else (or a relative path, which Git doesn't write for
-/// worktrees).
-pub fn worktree_main(contents: &str) -> Option<String> {
+/// the main repository's folder `<main>`, with forward slashes. A relative
+/// path (Git 2.48+ can write them, `worktree.useRelativePaths`) is resolved
+/// against `own_dir`, the worktree's own folder, without touching the disk.
+/// None for anything else.
+pub fn worktree_main(contents: &str, own_dir: &str) -> Option<String> {
     let target = contents
         .lines()
         .next()?
         .trim()
         .strip_prefix("gitdir:")?
-        .trim()
-        .trim_end_matches(['/', '\\']);
-    let is_absolute =
-        target.starts_with(['/', '\\']) || (target.len() > 2 && target.as_bytes()[1] == b':');
-    if !is_absolute {
+        .trim();
+    if target.is_empty() {
         return None;
     }
-    // Drop `<name>`, then `worktrees`, then `.git`.
-    let cut = |s: &str| {
-        s.rfind(['/', '\\'])
-            .map(|i| (s[..i].to_string(), s[i + 1..].to_string()))
+    let is_absolute =
+        target.starts_with(['/', '\\']) || (target.len() > 2 && target.as_bytes()[1] == b':');
+    let joined = if is_absolute {
+        target.to_string()
+    } else {
+        format!("{own_dir}/{target}")
     };
-    let (rest, _name) = cut(target)?;
-    let (rest, worktrees) = cut(&rest)?;
-    let (main, git) = cut(&rest)?;
-    (worktrees == "worktrees" && git.eq_ignore_ascii_case(".git") && !main.is_empty())
-        .then_some(main)
+    // Lexical normalisation: `.` and `..` segments, any slash style.
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in joined.split(['/', '\\']) {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                // Never climb above the drive or root.
+                if parts.len() > 1 {
+                    parts.pop();
+                } else {
+                    return None;
+                }
+            }
+            s => parts.push(s),
+        }
+    }
+    // `<main>/.git/worktrees/<name>`
+    let n = parts.len();
+    if n < 4 || parts[n - 2] != "worktrees" || !parts[n - 3].eq_ignore_ascii_case(".git") {
+        return None;
+    }
+    let main = parts[..n - 3].join("/");
+    let main = if joined.starts_with(['/', '\\']) {
+        format!("/{main}")
+    } else {
+        main
+    };
+    (!main.is_empty()).then_some(main)
 }
 
 #[cfg(test)]
@@ -117,19 +140,35 @@ mod tests {
 
     #[test]
     fn finds_a_worktrees_main_repository() {
+        let here = "C:/code/app-x";
         assert_eq!(
-            worktree_main("gitdir: C:/code/app/.git/worktrees/feature-x\n"),
+            worktree_main("gitdir: C:/code/app/.git/worktrees/feature-x\n", here),
             Some("C:/code/app".into())
         );
         assert_eq!(
-            worktree_main("gitdir: C:\\code\\app\\.git\\worktrees\\x"),
-            Some("C:\\code\\app".into())
+            worktree_main("gitdir: C:\\code\\app\\.git\\worktrees\\x", here),
+            Some("C:/code/app".into())
         );
-        // A submodule, a relative path, or a stray worktrees folder: none.
-        assert_eq!(worktree_main("gitdir: C:/code/app/.git/modules/lib"), None);
-        assert_eq!(worktree_main("gitdir: ../.git/worktrees/x"), None);
-        assert_eq!(worktree_main("gitdir: D:/worktrees/x"), None);
-        assert_eq!(worktree_main(""), None);
+        // Review finding on PR #46: relative paths (Git 2.48+).
+        assert_eq!(
+            worktree_main("gitdir: ../App/.git/worktrees/app-rel", "C:\\code\\app-rel"),
+            Some("C:/code/App".into())
+        );
+        assert_eq!(
+            worktree_main("gitdir: ./../app/./.git/worktrees/x", "D:/w/x"),
+            Some("D:/w/app".into())
+        );
+        // A submodule, a stray worktrees folder, climbing past the drive: none.
+        assert_eq!(
+            worktree_main("gitdir: C:/code/app/.git/modules/lib", here),
+            None
+        );
+        assert_eq!(worktree_main("gitdir: D:/worktrees/x", here), None);
+        assert_eq!(
+            worktree_main("gitdir: ../../../../.git/worktrees/x", "C:/a"),
+            None
+        );
+        assert_eq!(worktree_main("", here), None);
     }
 
     #[test]

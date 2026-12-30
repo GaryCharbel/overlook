@@ -439,11 +439,12 @@ test("repos: list with status", async ({ page }) => {
   await expect(page.getByText("6 open PRs").first()).toBeVisible();
   await expect(page.getByText("Not on GitHub")).toBeVisible();
   await expect(page.getByText("No upstream", { exact: true })).toBeVisible();
-  // The worktree folds into its repository's line.
+  // The worktree belongs to design-system ("+2 worktrees"), and because its
+  // upstream was deleted it keeps its own line under it: problems are never
+  // folded away (review of PR #46).
   await expect(page.locator(".tag", { hasText: "+2 worktrees" })).toBeVisible();
-  await expect(
-    page.getByRole("rowheader", { name: /^design-system-feature-a-very-long/ }),
-  ).toHaveCount(0);
+  await expect(page.locator(".repo-sub")).toHaveCount(1);
+  await expect(page.getByText("Upstream deleted")).toBeVisible();
   await expectNoOverflow(page);
   await page.screenshot(shot("repos-list"));
   await expect(page.getByText("2 conflicts")).toBeVisible();

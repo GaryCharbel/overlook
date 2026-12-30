@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useMemo, useState } from "react";
 import { useGithubLastGood, useRepoGithub } from "../../api/github";
 import { useRepoStatus } from "../../api/status";
-import { foldWorktrees, worktreesLabel } from "./fold";
+import { foldWorktrees, needsAttention, worktreesLabel } from "./fold";
 import { githubNote, RepoGithubLine } from "./RepoGithubLine";
 import { ChangesCell, Dash, headText, UpstreamCell } from "./RepoStatusLine";
 import { CoreError } from "../../api/core";
@@ -19,6 +19,7 @@ import {
   RichText,
   Tooltip,
 } from "../../ui/components";
+import { Hint } from "../../ui/hint";
 import { formatClock, formatWhen } from "../../ui/time";
 
 const KIND_LABEL: Record<Exclude<RepoEntry["kind"], "main">, { label: string; help: string }> = {
@@ -84,6 +85,111 @@ export function ReposScreen({
     () => new Map(status.data?.repos.map((r) => [r.path, r.reading]) ?? []),
     [status.data],
   );
+
+  const renderRow = (r: RepoEntry, sub: boolean): React.ReactNode => {
+    const reading =
+      readings.get(r.path) ??
+      (status.error
+        ? ({
+            state: "failed",
+            title: status.error.message,
+            action: status.error instanceof CoreError ? status.error.action : "Press Scan again.",
+          } as const)
+        : undefined);
+    const gh =
+      githubByPath.get(r.path) ??
+      (github.error && !github.data
+        ? ({
+            state: "failed",
+            title: github.error.message,
+            action: github.error instanceof CoreError ? github.error.action : "Press Scan again.",
+            offline: false,
+          } as const)
+        : undefined);
+    const worktrees = sub ? [] : (folded.worktreesOf.get(r.path) ?? []);
+    const below = worktrees.filter((w) => needsAttention(readings.get(w.path)));
+    const wtLabel = sub
+      ? null
+      : worktreesLabel(
+          r,
+          worktrees,
+          below.map((w) => w.name),
+          worktrees.filter((w) => !readings.has(w.path)).map((w) => w.name),
+        );
+    const notes = [reading?.state === "failed" ? reading : null, githubNote(gh)].filter(
+      (n) => n !== null,
+    );
+    return (
+      <Fragment key={r.path}>
+        <tr className={sub ? "repo-sub" : undefined}>
+          <th scope="row" className="cell-strong">
+            {sub && (
+              <span className="repo-sub-mark" aria-hidden>
+                ↳{" "}
+              </span>
+            )}
+            <Tooltip content={`${r.path} · Show its branches`}>
+              <button type="button" className="repo-open" onClick={() => onOpenBranches?.(r.path)}>
+                {r.name}
+                <span className="visually-hidden">
+                  {sharedNames.has(r.name) ? ` (${r.path})` : ""}: show its branches
+                </span>
+              </button>
+            </Tooltip>
+            {sharedNames.has(r.name) && (
+              <span className="repo-path" aria-hidden>
+                {r.path}
+              </span>
+            )}
+            {r.kind !== "main" && (
+              <Tooltip content={KIND_LABEL[r.kind].help}>
+                <span className="tag repo-kind" tabIndex={0}>
+                  {KIND_LABEL[r.kind].label}
+                </span>
+              </Tooltip>
+            )}
+            {wtLabel && (
+              <Hint tip={wtLabel.tip}>
+                <span className="tag repo-kind">{wtLabel.text}</span>
+              </Hint>
+            )}
+          </th>
+          <td className="cell-mono">
+            {reading?.state === "ok" ? (
+              headText(reading.status)
+            ) : reading ? (
+              <Dash />
+            ) : (
+              <span className="skeleton skeleton-chip" aria-hidden />
+            )}
+          </td>
+          <td>
+            <ChangesCell reading={reading} />
+          </td>
+          <td>
+            <UpstreamCell reading={reading} />
+          </td>
+          <td>
+            {/* Same GitHub repository as the line above. */}
+
+            {sub ? null : <RepoGithubLine lastGood={lastGood.get(r.path)} github={gh} />}
+          </td>
+        </tr>
+        {notes.length > 0 && (
+          <tr className="row-note">
+            <td colSpan={5}>
+              {notes.map((n, i) => (
+                <p key={i} className="row-note-line">
+                  <Mark status="warning" label={n.title} /> <RichText text={n.action} />
+                </p>
+              ))}
+            </td>
+          </tr>
+        )}
+        {below.map((w) => renderRow(w, true))}
+      </Fragment>
+    );
+  };
 
   return (
     <>
@@ -238,126 +344,7 @@ export function ReposScreen({
                     <th scope="col">GitHub</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {folded.shown.map((r) => {
-                    const reading =
-                      readings.get(r.path) ??
-                      (status.error
-                        ? ({
-                            state: "failed",
-                            title: status.error.message,
-                            action:
-                              status.error instanceof CoreError
-                                ? status.error.action
-                                : "Press Scan again.",
-                          } as const)
-                        : undefined);
-                    const gh =
-                      githubByPath.get(r.path) ??
-                      (github.error && !github.data
-                        ? ({
-                            state: "failed",
-                            title: github.error.message,
-                            action:
-                              github.error instanceof CoreError
-                                ? github.error.action
-                                : "Press Scan again.",
-                            offline: false,
-                          } as const)
-                        : undefined);
-                    const worktrees = folded.worktreesOf.get(r.path) ?? [];
-                    const withChanges = worktrees
-                      .filter((w) => {
-                        const wr = readings.get(w.path);
-                        return (
-                          wr?.state === "ok" &&
-                          wr.status.changedEntries +
-                            wr.status.untrackedItems +
-                            wr.status.conflicted >
-                            0
-                        );
-                      })
-                      .map((w) => w.name);
-                    const wtLabel = worktreesLabel(r, worktrees, withChanges);
-                    const notes = [
-                      reading?.state === "failed" ? reading : null,
-                      githubNote(gh),
-                    ].filter((n) => n !== null);
-                    return (
-                      <Fragment key={r.path}>
-                        <tr>
-                          <th scope="row" className="cell-strong">
-                            <Tooltip content={`${r.path} · Show its branches`}>
-                              <button
-                                type="button"
-                                className="repo-open"
-                                onClick={() => onOpenBranches?.(r.path)}
-                              >
-                                {r.name}
-                                <span className="visually-hidden">
-                                  {sharedNames.has(r.name) ? ` (${r.path})` : ""}: show its branches
-                                </span>
-                              </button>
-                            </Tooltip>
-                            {sharedNames.has(r.name) && (
-                              <span className="repo-path" aria-hidden>
-                                {r.path}
-                              </span>
-                            )}
-                            {r.kind !== "main" && (
-                              <Tooltip content={KIND_LABEL[r.kind].help}>
-                                <span className="tag repo-kind" tabIndex={0}>
-                                  {KIND_LABEL[r.kind].label}
-                                </span>
-                              </Tooltip>
-                            )}
-                            {wtLabel && (
-                              <Tooltip content={wtLabel.tip}>
-                                <span
-                                  className={`tag repo-kind${wtLabel.attention ? " tag-attention" : ""}`}
-                                  tabIndex={0}
-                                >
-                                  {wtLabel.text}
-                                  <span className="visually-hidden">: {wtLabel.tip}</span>
-                                </span>
-                              </Tooltip>
-                            )}
-                          </th>
-                          <td className="cell-mono">
-                            {reading?.state === "ok" ? (
-                              headText(reading.status)
-                            ) : reading ? (
-                              <Dash />
-                            ) : (
-                              <span className="skeleton skeleton-chip" aria-hidden />
-                            )}
-                          </td>
-                          <td>
-                            <ChangesCell reading={reading} />
-                          </td>
-                          <td>
-                            <UpstreamCell reading={reading} />
-                          </td>
-                          <td>
-                            <RepoGithubLine lastGood={lastGood.get(r.path)} github={gh} />
-                          </td>
-                        </tr>
-                        {notes.length > 0 && (
-                          <tr className="row-note">
-                            <td colSpan={5}>
-                              {notes.map((n, i) => (
-                                <p key={i} className="row-note-line">
-                                  <Mark status="warning" label={n.title} />{" "}
-                                  <RichText text={n.action} />
-                                </p>
-                              ))}
-                            </td>
-                          </tr>
-                        )}
-                      </Fragment>
-                    );
-                  })}
-                </tbody>
+                <tbody>{folded.shown.map((r) => renderRow(r, false))}</tbody>
               </table>
             </div>
           )}

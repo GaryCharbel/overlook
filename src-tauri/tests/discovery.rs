@@ -169,11 +169,10 @@ fn worktrees_know_their_repository_and_repositories_count_them() {
     let wt = scan.repos.iter().find(|r| r.name == "app-feature").unwrap();
     assert_eq!(wt.worktrees, 0);
     let main_of = wt.main.as_ref().expect("the worktree's repository");
-    // Same folder (Git may write it in another slash style or long form).
-    assert_eq!(
-        fs::canonicalize(main_of).unwrap(),
-        fs::canonicalize(&main).unwrap()
-    );
+    // The same folder string the screen compares (slashes and case aside),
+    // with no disk resolution.
+    let key = |p: &Path| p.to_string_lossy().replace('\\', "/").to_lowercase();
+    assert_eq!(key(main_of), key(&app.path));
 }
 
 /// A junction pointing back up the tree must not loop or duplicate.

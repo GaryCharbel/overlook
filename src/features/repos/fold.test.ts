@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RepoEntry } from "../../api/repos";
-import { foldWorktrees, worktreesLabel } from "./fold";
+import type { StatusReading } from "../../api/status";
+import { foldWorktrees, needsAttention, worktreesLabel } from "./fold";
 
 const repo = (name: string, over: Partial<RepoEntry> = {}): RepoEntry => ({
   path: `C:\\Sample\\${name}`,
@@ -23,16 +24,53 @@ describe("folding worktrees into their repository", () => {
     expect(worktreesOf.get(app.path)?.map((r) => r.name)).toEqual(["app-wip"]);
   });
 
-  it("counts every registered worktree and never hides their changes", () => {
+  it("counts every registered worktree and says which are shown below", () => {
     const app = repo("app", { worktrees: 3 });
     const wt = repo("app-wip", { kind: "worktree" });
-    const label = worktreesLabel(app, [wt], ["app-wip"]);
-    expect(label?.text).toBe("+3 worktrees · 1 with changes");
-    expect(label?.attention).toBe(true);
-    expect(label?.tip).toMatch(/In your folders: app-wip/);
-    expect(label?.tip).toMatch(/2 more are outside your folders/);
-    expect(label?.tip).toMatch(/Uncommitted changes in: app-wip/);
-    expect(worktreesLabel(repo("one", { worktrees: 1 }), [], [])?.text).toBe("+1 worktree");
-    expect(worktreesLabel(repo("none"), [], [])).toBeNull();
+    const ok = repo("app-ok", { kind: "worktree" });
+    const label = worktreesLabel(app, [wt, ok], ["app-wip"], []);
+    expect(label?.text).toBe("+3 worktrees");
+    expect(label?.tip).toMatch(/Nothing to look at in: app-ok/);
+    expect(label?.tip).toMatch(/Shown below because they need a look: app-wip/);
+    expect(label?.tip).toMatch(/1 more isn't listed here/);
+    // Not read yet is never "nothing to look at".
+    const checking = worktreesLabel(app, [wt], [], ["app-wip"])?.tip ?? "";
+    expect(checking).toMatch(/Not read yet: app-wip/);
+    expect(checking).not.toMatch(/Nothing to look at/);
+    expect(worktreesLabel(repo("one", { worktrees: 1 }), [], [], [])?.text).toBe("+1 worktree");
+    expect(worktreesLabel(repo("none"), [], [], [])).toBeNull();
+  });
+
+  it("review finding on PR #46: a worktree's problems are never folded away", () => {
+    const status = (over: object = {}): StatusReading => ({
+      state: "ok",
+      status: {
+        head: { kind: "branch", name: "wip", oid: "0".repeat(40) },
+        upstream: { name: "origin/wip", ahead: 0, behind: 0, gone: false },
+        changedEntries: 0,
+        staged: 0,
+        unstaged: 0,
+        untrackedItems: 0,
+        conflicted: 0,
+        stashes: 0,
+        reliable: true,
+        ...over,
+      },
+    });
+    expect(needsAttention(status())).toBe(false);
+    expect(needsAttention(status({ upstream: null }))).toBe(false);
+    expect(needsAttention(undefined)).toBe(false);
+    expect(needsAttention({ state: "failed", title: "t", action: "a" })).toBe(true);
+    expect(needsAttention(status({ changedEntries: 1 }))).toBe(true);
+    expect(needsAttention(status({ conflicted: 1 }))).toBe(true);
+    expect(needsAttention(status({ reliable: false }))).toBe(true);
+    for (const upstream of [
+      { name: "origin/wip", ahead: 0, behind: 0, gone: true },
+      { name: "origin/wip", ahead: 2, behind: 0, gone: false },
+      { name: "origin/wip", ahead: 0, behind: 1, gone: false },
+      { name: "origin/wip", ahead: null, behind: null, gone: false },
+    ]) {
+      expect(needsAttention(status({ upstream })), JSON.stringify(upstream)).toBe(true);
+    }
   });
 });

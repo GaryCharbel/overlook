@@ -27,7 +27,7 @@ pub struct FoundRepo {
 /// A worktree's main repository, from its `.git` file.
 fn main_of(dir: &Path) -> Option<PathBuf> {
     let text = fs::read_to_string(dir.join(".git")).ok()?;
-    worktree_main(&text).map(PathBuf::from)
+    worktree_main(&text, &dir.to_string_lossy()).map(PathBuf::from)
 }
 
 /// How many worktrees a main repository has registered: the folders in

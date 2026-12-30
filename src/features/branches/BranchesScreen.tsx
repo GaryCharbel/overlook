@@ -58,9 +58,16 @@ export function BranchesScreen({
   const client = useQueryClient();
   // A worktree shares its repository's branches: only repositories (and
   // worktrees whose repository isn't listed) are offered.
-  const list = useMemo(() => foldWorktrees(repos.data?.repos ?? []).shown, [repos.data]);
+  const folded = useMemo(() => foldWorktrees(repos.data?.repos ?? []), [repos.data]);
+  const list = folded.shown;
   // The remembered repository, or the first one when it's gone.
-  const path = list.some((r) => r.path === repoPath) ? repoPath : (list[0]?.path ?? null);
+  // A remembered worktree that now folds into its repository shows that
+  // repository; a repository that's gone falls back to the first one.
+  const ownerOf = (p: string | null) =>
+    [...folded.worktreesOf].find(([, wts]) => wts.some((w) => w.path === p))?.[0];
+  const path = list.some((r) => r.path === repoPath)
+    ? repoPath
+    : (ownerOf(repoPath) ?? list[0]?.path ?? null);
   // Read a newly picked repository after a short pause, so arrowing through
   // the picker doesn't queue one full read per repository passed.
   const [readPath, setReadPath] = useState(path);
