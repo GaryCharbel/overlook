@@ -45,8 +45,14 @@ export interface Bases {
   mainRef: string;
 }
 
+/** Mirrors `sources::branches::MergedPrs`. */
 export type MergedPrsInfo =
-  { state: "read" } | { state: "notGithub" } | { state: "failed"; title: string; offline: boolean };
+  | { state: "read"; complete: boolean }
+  | { state: "notGithub" }
+  | { state: "failed"; title: string; action: string; offline: boolean };
+
+/** Mirrors `sources::branches::Fetched`: when the repository last fetched. */
+export type Fetched = { kind: "never" } | { kind: "at"; at: number } | { kind: "unknown" };
 
 export type BranchesInfo =
   | {
@@ -58,8 +64,8 @@ export type BranchesInfo =
         /** Any GitHub (origin) branch is known. */
         githubKnown: boolean;
       };
-      /** Unix seconds of the last fetch, if ever. */
-      fetchedAt: number | null;
+      /** The GitHub side is as of this. */
+      fetched: Fetched;
       mergedPrs: MergedPrsInfo;
       /** Unix seconds of this reading. */
       readAt: number;

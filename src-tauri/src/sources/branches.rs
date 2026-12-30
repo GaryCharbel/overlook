@@ -6,6 +6,8 @@
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
+use serde::Serialize;
+
 use crate::core::branches::{
     BranchList, MERGED_PR_FIELDS, MergedPr, branch_format, choose_bases, parse_merged_prs,
     read_branches,
@@ -13,32 +15,52 @@ use crate::core::branches::{
 use crate::core::github::{GhProblem, classify_gh_error};
 use crate::core::policy::Tool;
 use crate::core::text::first_line;
-use crate::sources::github::github_repo;
-use crate::sources::runner::{RunError, Runner};
+use crate::sources::github::{GithubReading, github_repo};
+use crate::sources::runner::{Output, RunError, Runner};
 
 /// How many merged pull requests are looked at (newest first).
-pub const MERGED_PR_LIMIT: &str = "200";
+pub const MERGED_PR_LIMIT: usize = 200;
 
-/// Whether the merged pull requests (for squash merges) could be read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Whether the merged pull requests (for squash merges) could be read. Sent
+/// to the screen as is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum MergedPrs {
-    Read,
+    /// Read. `complete` is false when GitHub has more than were looked at:
+    /// branches merged by an older pull request may show as not merged.
+    Read { complete: bool },
     /// No origin on GitHub: only Git ancestry counts.
     NotGithub,
     /// Couldn't be read: squash-merged branches may show as not merged.
     Failed {
         title: String,
+        action: String,
         offline: bool,
     },
+}
+
+/// When the repository last fetched. Sent to the screen as is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Fetched {
+    /// Never: the GitHub side is as of the clone.
+    Never,
+    /// Unix seconds.
+    At { at: u64 },
+    /// Couldn't be told.
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchesReading {
     Ok {
         list: BranchList,
-        /// When this repository last fetched (Unix seconds), if ever: the
-        /// GitHub side is as of then.
-        fetched_at: Option<u64>,
+        /// The GitHub side is as of this.
+        fetched: Fetched,
         merged_prs: MergedPrs,
     },
     Failed {
@@ -74,28 +96,30 @@ fn git_failure(e: &RunError) -> BranchesReading {
     }
 }
 
-/// Runs git in `repo`; a failed run becomes the reading to return.
-fn git(runner: &dyn Runner, repo: &Path, args: &[&str]) -> Result<String, Box<BranchesReading>> {
-    let out = runner
+/// Runs git in `repo`; a run that couldn't start becomes the reading to
+/// return.
+fn run_git(
+    runner: &dyn Runner,
+    repo: &Path,
+    args: &[&str],
+) -> Result<Output, Box<BranchesReading>> {
+    runner
         .run(Tool::Git, Some(repo), args)
-        .map_err(|e| Box::new(git_failure(&e)))?;
+        .map_err(|e| Box::new(git_failure(&e)))
+}
+
+/// What git printed, or what its failure means.
+fn classify(out: Output) -> Result<String, Box<BranchesReading>> {
+    let err = out.stderr.to_ascii_lowercase();
     if out.success() {
         Ok(out.stdout)
-    } else if out
-        .stderr
-        .to_ascii_lowercase()
-        .contains("unknown field name")
-    {
+    } else if err.contains("unknown field name") {
         // %(ahead-behind:...) and %(worktreepath) need a recent Git.
         Err(Box::new(failed(
             "This Git is too old to compare branches (Overlook needs Git 2.41 or newer)",
             "Update Git for Windows (`winget upgrade Git.Git`), then press F5.",
         )))
-    } else if out
-        .stderr
-        .to_ascii_lowercase()
-        .contains("dubious ownership")
-    {
+    } else if err.contains("dubious ownership") {
         Err(Box::new(failed(
             "Git won't read this repository because another Windows user owns the folder",
             "If you trust it, run `git config --global --add safe.directory <this folder>` in a terminal, then press F5.",
@@ -111,41 +135,67 @@ fn git(runner: &dyn Runner, repo: &Path, args: &[&str]) -> Result<String, Box<Br
     }
 }
 
+fn git(runner: &dyn Runner, repo: &Path, args: &[&str]) -> Result<String, Box<BranchesReading>> {
+    classify(run_git(runner, repo, args)?)
+}
+
 /// When the repository last fetched: FETCH_HEAD's time, in the shared git
-/// folder (worktrees share it).
-fn fetched_at(runner: &dyn Runner, repo: &Path) -> Option<u64> {
-    let out = runner
+/// folder (worktrees share it). No FETCH_HEAD means never fetched.
+fn fetched(runner: &dyn Runner, repo: &Path) -> Fetched {
+    let Some(out) = runner
         .run(Tool::Git, Some(repo), &["rev-parse", "--git-common-dir"])
         .ok()
-        .filter(|o| o.success())?;
+        .filter(|o| o.success())
+    else {
+        return Fetched::Unknown;
+    };
     let dir = out.stdout.trim();
     let dir = if Path::new(dir).is_absolute() {
         Path::new(dir).to_path_buf()
     } else {
         repo.join(dir)
     };
-    let modified = std::fs::metadata(dir.join("FETCH_HEAD"))
-        .ok()?
-        .modified()
-        .ok()?;
-    Some(modified.duration_since(UNIX_EPOCH).ok()?.as_secs())
+    match std::fs::metadata(dir.join("FETCH_HEAD")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Fetched::Never,
+        Err(_) => Fetched::Unknown,
+        Ok(meta) => meta
+            .modified()
+            .ok()
+            .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+            .map_or(Fetched::Unknown, |d| Fetched::At { at: d.as_secs() }),
+    }
 }
 
 fn merged_prs(runner: &dyn Runner, repo: &Path) -> (Vec<MergedPr>, MergedPrs) {
+    let fail = |title: String, action: String, offline: bool| {
+        (
+            Vec::new(),
+            MergedPrs::Failed {
+                title,
+                action,
+                offline,
+            },
+        )
+    };
     let gh_repo = match github_repo(runner, repo) {
         Ok(Some(r)) => r,
         Ok(None) => return (Vec::new(), MergedPrs::NotGithub),
+        Err(GithubReading::Failed {
+            title,
+            action,
+            offline,
+        }) => return fail(title, action, offline),
         Err(_) => {
-            return (
-                Vec::new(),
-                MergedPrs::Failed {
-                    title: "Couldn't read this repository's origin".into(),
-                    offline: false,
-                },
+            return fail(
+                "Couldn't read this repository's origin".into(),
+                "Run `git remote -v` in this folder to see what's wrong, then press F5.".into(),
+                false,
             );
         }
     };
     let slug = gh_repo.slug();
+    // One more than looked at, to tell a list cut at the limit.
+    let limit = (MERGED_PR_LIMIT + 1).to_string();
     let args = [
         "pr",
         "list",
@@ -154,30 +204,59 @@ fn merged_prs(runner: &dyn Runner, repo: &Path) -> (Vec<MergedPr>, MergedPrs) {
         "--state",
         "merged",
         "--limit",
-        MERGED_PR_LIMIT,
+        limit.as_str(),
         "--json",
         MERGED_PR_FIELDS,
     ];
-    let fail = |title: String, offline: bool| (Vec::new(), MergedPrs::Failed { title, offline });
+    let retry = "Check your connection; press F5 to try again.".to_string();
     match runner.run(Tool::Gh, None, &args) {
         Ok(out) if out.success() => match parse_merged_prs(&out.stdout) {
-            Ok(prs) => (prs, MergedPrs::Read),
-            Err(detail) => fail(detail, false),
+            Ok((prs, sent)) => (
+                prs,
+                MergedPrs::Read {
+                    complete: sent <= MERGED_PR_LIMIT,
+                },
+            ),
+            Err(detail) => fail(
+                detail,
+                "Update the GitHub CLI (`winget upgrade GitHub.cli`), then press F5.".into(),
+                false,
+            ),
         },
         Ok(out) => match classify_gh_error(&out.stderr) {
-            GhProblem::Offline => fail("Couldn't reach GitHub".into(), true),
-            GhProblem::RateLimited => fail("GitHub's rate limit was reached".into(), true),
-            GhProblem::NotSignedIn => fail("The GitHub CLI isn't signed in".into(), false),
-            GhProblem::NotFound => {
-                fail(format!("GitHub doesn't show {slug} to your account"), false)
-            }
-            GhProblem::Other(line) => {
-                fail(format!("The GitHub CLI reported a problem: {line}"), false)
-            }
+            GhProblem::Offline => fail("Couldn't reach GitHub".into(), retry, true),
+            GhProblem::RateLimited => fail(
+                "GitHub's rate limit for your account was reached".into(),
+                "Wait a few minutes, then press F5.".into(),
+                true,
+            ),
+            GhProblem::NotSignedIn => fail(
+                "The GitHub CLI isn't signed in".into(),
+                "Run `gh auth login` in a terminal, then press F5.".into(),
+                false,
+            ),
+            GhProblem::NotFound => fail(
+                format!("GitHub doesn't show {slug} to your account"),
+                "It may be private to another account, renamed or deleted. Check the repository's origin remote.".into(),
+                false,
+            ),
+            GhProblem::Other(line) => fail(
+                format!("The GitHub CLI reported a problem: {line}"),
+                format!("Run `gh pr list --repo {slug} --state merged` in a terminal to see more, then press F5."),
+                false,
+            ),
         },
-        Err(RunError::NotInstalled(_)) => fail("The GitHub CLI isn't installed".into(), false),
-        Err(RunError::TimedOut { .. }) => fail("GitHub didn't answer in time".into(), true),
-        Err(e) => fail(format!("The GitHub CLI couldn't be started ({e})"), false),
+        Err(RunError::NotInstalled(_)) => fail(
+            "The GitHub CLI isn't installed".into(),
+            "Install it from cli.github.com and run `gh auth login`.".into(),
+            false,
+        ),
+        Err(RunError::TimedOut { .. }) => fail("GitHub didn't answer in time".into(), retry, true),
+        Err(e) => fail(
+            format!("The GitHub CLI couldn't be started ({e})"),
+            "Press F5. If it keeps happening, restart Overlook.".into(),
+            false,
+        ),
     }
 }
 
@@ -261,14 +340,15 @@ fn read_once(runner: &dyn Runner, repo: &Path) -> Attempt {
         "refs/heads",
         "refs/remotes/origin",
     ];
-    let out = match runner.run(Tool::Git, Some(repo), &args) {
+    let out = match run_git(runner, repo, &args) {
         Ok(o) if !o.success() && o.stderr.to_ascii_lowercase().contains("failed to find") => {
             return Attempt::BaseVanished;
         }
-        _ => match git(runner, repo, &args) {
+        Ok(o) => match classify(o) {
             Ok(out) => out,
             Err(reading) => return Done(*reading),
         },
+        Err(reading) => return Done(*reading),
     };
     let (prs, merged_prs) = merged_prs(runner, repo);
     let here = repo.to_string_lossy();
@@ -281,7 +361,7 @@ fn read_once(runner: &dyn Runner, repo: &Path) -> Attempt {
     }
     Done(BranchesReading::Ok {
         list,
-        fetched_at: fetched_at(runner, repo),
+        fetched: fetched(runner, repo),
         merged_prs,
     })
 }

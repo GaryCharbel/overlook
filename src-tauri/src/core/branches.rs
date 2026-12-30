@@ -111,11 +111,14 @@ struct MergedPrJson {
 /// Reads `gh pr list --state merged --json <MERGED_PR_FIELDS>`. Pull
 /// requests from forks, and entries without a branch name or commit, are
 /// skipped (they can't match this repository's branches).
-pub fn parse_merged_prs(stdout: &str) -> Result<Vec<MergedPr>, String> {
+/// Also returns how many entries GitHub sent (before skipping), so the
+/// reader can tell a list cut at its limit.
+pub fn parse_merged_prs(stdout: &str) -> Result<(Vec<MergedPr>, usize), String> {
     let raw: Vec<MergedPrJson> = serde_json::from_str(stdout).map_err(|e| {
         format!("GitHub's list of merged pull requests wasn't in the expected form ({e})")
     })?;
-    Ok(raw
+    let sent = raw.len();
+    let prs = raw
         .into_iter()
         .filter(|p| !p.is_cross_repository)
         .filter_map(|p| {
@@ -127,7 +130,8 @@ pub fn parse_merged_prs(stdout: &str) -> Result<Vec<MergedPr>, String> {
                 head_oid,
             })
         })
-        .collect())
+        .collect();
+    Ok((prs, sent))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1087,8 +1091,9 @@ mod tests {
                 {"number":9,"headRefName":"feat/a","headRefOid":"fff","isCrossRepository":true}]"#,
         )
         .unwrap();
+        assert_eq!(prs.1, 4, "entries sent, before skipping");
         assert_eq!(
-            prs,
+            prs.0,
             vec![MergedPr {
                 number: 12,
                 head: "feat/a".into(),

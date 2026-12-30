@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use overlook_lib::core::branches::{Merged, Place, VsGithub};
 use overlook_lib::core::policy::{self, Tool};
-use overlook_lib::sources::branches::{BranchesReading, MergedPrs, read_repo_branches};
+use overlook_lib::sources::branches::{BranchesReading, Fetched, MergedPrs, read_repo_branches};
 use overlook_lib::sources::runner::{Output, RunError, Runner, SystemRunner};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -189,14 +189,17 @@ fn reads_every_branch_with_where_it_lives_and_whether_its_merged() {
     let runner = FakeGh::new(ok(&prs));
     let BranchesReading::Ok {
         list,
-        fetched_at,
+        fetched,
         merged_prs,
     } = read_repo_branches(&runner, &s.clone)
     else {
         panic!("expected a reading");
     };
-    assert_eq!(merged_prs, MergedPrs::Read);
-    assert!(fetched_at.is_some(), "the clone fetched");
+    assert_eq!(merged_prs, MergedPrs::Read { complete: true });
+    assert!(
+        matches!(fetched, Fetched::At { .. }),
+        "the clone fetched: {fetched:?}"
+    );
     assert_eq!(list.unparsed, 0);
     assert_eq!(list.bases.working_name, "develop");
     assert_eq!(list.bases.main_name, "main");
@@ -274,13 +277,18 @@ fn merged_pull_requests_that_cant_be_read_are_reported_not_hidden() {
     else {
         panic!("expected a reading");
     };
-    assert_eq!(
-        merged_prs,
+    match &merged_prs {
         MergedPrs::Failed {
-            title: "Couldn't reach GitHub".into(),
-            offline: true
+            title,
+            action,
+            offline,
+        } => {
+            assert_eq!(title, "Couldn't reach GitHub");
+            assert!(action.contains("F5"), "{action}");
+            assert!(offline);
         }
-    );
+        other => panic!("{other:?}"),
+    }
     // Without the pull request, the squash-merged branch isn't called merged.
     let sq = list
         .branches
@@ -355,13 +363,13 @@ fn a_repository_without_github_uses_git_only() {
     let BranchesReading::Ok {
         list,
         merged_prs,
-        fetched_at,
+        fetched,
     } = read_repo_branches(&runner, dir.path())
     else {
         panic!("expected a reading");
     };
     assert_eq!(merged_prs, MergedPrs::NotGithub);
-    assert_eq!(fetched_at, None, "never fetched");
+    assert_eq!(fetched, Fetched::Never);
     let topic = list.branches.iter().find(|b| b.name == "topic").unwrap();
     assert_eq!(topic.merged, Merged::ByAncestry);
     assert!(runner.gh_calls.lock().unwrap().is_empty());
@@ -438,4 +446,71 @@ fn an_old_git_says_which_version_is_needed() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn a_fork_pull_request_with_the_same_branch_name_doesnt_count() {
+    let s = sample();
+    let prs = format!(
+        r#"[{{"number":8,"headRefName":"feat/squashed","headRefOid":"{}","isCrossRepository":true}}]"#,
+        s.squashed_oid
+    );
+    let runner = FakeGh::new(ok(&prs));
+    let BranchesReading::Ok { list, .. } = read_repo_branches(&runner, &s.clone) else {
+        panic!("expected a reading");
+    };
+    let sq = list
+        .branches
+        .iter()
+        .find(|b| b.name == "feat/squashed")
+        .unwrap();
+    assert_eq!(sq.merged, Merged::No);
+}
+
+#[test]
+fn more_merged_pull_requests_than_looked_at_is_reported() {
+    let s = sample();
+    let many: Vec<String> = (0..201)
+        .map(|i| format!(r#"{{"number":{i},"headRefName":"old/{i}","headRefOid":"x{i}"}}"#))
+        .collect();
+    let runner = FakeGh::new(ok(&format!("[{}]", many.join(","))));
+    let BranchesReading::Ok { merged_prs, .. } = read_repo_branches(&runner, &s.clone) else {
+        panic!("expected a reading");
+    };
+    assert_eq!(merged_prs, MergedPrs::Read { complete: false });
+    let calls = runner.gh_calls.lock().unwrap();
+    assert!(
+        calls[0].windows(2).any(|w| w == ["--limit", "201"]),
+        "{calls:?}"
+    );
+}
+
+/// Review finding on PR #42: the heavy for-each-ref ran twice per read.
+#[test]
+fn the_full_branch_listing_runs_once() {
+    struct Counting {
+        real: SystemRunner,
+        full: Mutex<u32>,
+    }
+    impl Runner for Counting {
+        fn run(&self, tool: Tool, cwd: Option<&Path>, args: &[&str]) -> Result<Output, RunError> {
+            if tool == Tool::Gh {
+                return ok("[]");
+            }
+            if args.iter().any(|a| a.contains("ahead-behind")) {
+                *self.full.lock().unwrap() += 1;
+            }
+            self.real.run(tool, cwd, args)
+        }
+    }
+    let s = sample();
+    let runner = Counting {
+        real: SystemRunner::default(),
+        full: Mutex::new(0),
+    };
+    assert!(matches!(
+        read_repo_branches(&runner, &s.clone),
+        BranchesReading::Ok { .. }
+    ));
+    assert_eq!(*runner.full.lock().unwrap(), 1);
 }

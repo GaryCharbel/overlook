@@ -14,7 +14,7 @@ use crate::core::discovery::RepoKind;
 use crate::core::github::{GithubRepo, PrSummary};
 use crate::core::pulls::{PullRequest, is_pull_url};
 use crate::core::status::{Head, Upstream};
-use crate::sources::branches::{BranchesReading, MergedPrs, read_repo_branches};
+use crate::sources::branches::{BranchesReading, Fetched, MergedPrs, read_repo_branches};
 use crate::sources::discovery::scan_folders;
 use crate::sources::github::{GithubReading, read_github_all};
 use crate::sources::runner::Runner;
@@ -479,22 +479,19 @@ pub async fn pull_open(url: String, app: tauri::AppHandle) -> Result<(), Command
         })
 }
 
+/// A repository's branches, as the screen gets them. Field names are
+/// camelCase in every variant (`rename_all` alone only renames variants).
 #[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase", tag = "state")]
-pub enum MergedPrsInfo {
-    Read,
-    NotGithub,
-    Failed { title: String, offline: bool },
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase", tag = "state")]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum BranchesInfo {
     Ok {
         list: BranchList,
-        /// Unix seconds of the repository's last fetch, if ever.
-        fetched_at: Option<u64>,
-        merged_prs: MergedPrsInfo,
+        fetched: Fetched,
+        merged_prs: MergedPrs,
         /// Unix seconds of this reading.
         read_at: u64,
     },
@@ -530,18 +527,12 @@ pub async fn repo_branches(
         Ok(match read_repo_branches(runner.as_ref(), &real) {
             BranchesReading::Ok {
                 list,
-                fetched_at,
+                fetched,
                 merged_prs,
             } => BranchesInfo::Ok {
                 list,
-                fetched_at,
-                merged_prs: match merged_prs {
-                    MergedPrs::Read => MergedPrsInfo::Read,
-                    MergedPrs::NotGithub => MergedPrsInfo::NotGithub,
-                    MergedPrs::Failed { title, offline } => {
-                        MergedPrsInfo::Failed { title, offline }
-                    }
-                },
+                fetched,
+                merged_prs,
                 read_at: now_unix(),
             },
             BranchesReading::Failed { title, action } => BranchesInfo::Failed { title, action },
@@ -549,4 +540,49 @@ pub async fn repo_branches(
     })
     .await
     .map_err(|e| stopped("Reading the branches", e))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::branches::{Bases, BranchList};
+
+    /// Review finding on PR #42: field names inside the variants must be
+    /// camelCase, as the screen reads them.
+    #[test]
+    fn branches_reply_uses_the_screens_field_names() {
+        let reply = BranchesInfo::Ok {
+            list: BranchList {
+                bases: Bases {
+                    working_name: "develop".into(),
+                    working_ref: "refs/remotes/origin/develop".into(),
+                    main_name: "main".into(),
+                    main_ref: "refs/remotes/origin/main".into(),
+                },
+                branches: vec![],
+                unparsed: 0,
+                github_known: true,
+            },
+            fetched: Fetched::At { at: 5 },
+            merged_prs: MergedPrs::Failed {
+                title: "t".into(),
+                action: "a".into(),
+                offline: true,
+            },
+            read_at: 9,
+        };
+        let v = serde_json::to_value(&reply).unwrap();
+        assert_eq!(v["state"], "ok");
+        assert_eq!(v["readAt"], 9);
+        assert_eq!(v["fetched"], serde_json::json!({"kind": "at", "at": 5}));
+        assert_eq!(
+            v["mergedPrs"],
+            serde_json::json!({"state": "failed", "title": "t", "action": "a", "offline": true})
+        );
+        assert_eq!(v["list"]["githubKnown"], true);
+        let v = serde_json::to_value(MergedPrs::Read { complete: false }).unwrap();
+        assert_eq!(v, serde_json::json!({"state": "read", "complete": false}));
+        let v = serde_json::to_value(Fetched::Never).unwrap();
+        assert_eq!(v, serde_json::json!({"kind": "never"}));
+    }
 }
