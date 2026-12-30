@@ -133,6 +133,48 @@ fn worktrees_are_reported_as_worktrees() {
     );
 }
 
+/// Decision 13: worktrees fold into their repository. The scan records a
+/// worktree's main repository and how many worktrees a repository has,
+/// including ones outside the chosen folders.
+#[test]
+fn worktrees_know_their_repository_and_repositories_count_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let main = dir.path().join("app");
+    repo(&main);
+    fs::write(main.join("a.txt"), "x").unwrap();
+    git(&main, &["add", "a.txt"]);
+    git(&main, &["commit", "-q", "-m", "first"]);
+    git(
+        &main,
+        &["worktree", "add", "-q", "../app-feature", "-b", "feature"],
+    );
+    let elsewhere = outside.path().join("app-elsewhere");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            elsewhere.to_str().unwrap(),
+            "-b",
+            "other",
+        ],
+    );
+
+    let scan = scan_folder(dir.path());
+    let app = scan.repos.iter().find(|r| r.name == "app").unwrap();
+    assert_eq!(app.worktrees, 2, "both worktrees, wherever they are");
+    assert_eq!(app.main, None);
+    let wt = scan.repos.iter().find(|r| r.name == "app-feature").unwrap();
+    assert_eq!(wt.worktrees, 0);
+    let main_of = wt.main.as_ref().expect("the worktree's repository");
+    // The same folder string the screen compares (slashes and case aside),
+    // with no disk resolution.
+    let key = |p: &Path| p.to_string_lossy().replace('\\', "/").to_lowercase();
+    assert_eq!(key(main_of), key(&app.path));
+}
+
 /// A junction pointing back up the tree must not loop or duplicate.
 #[test]
 fn junctions_are_not_followed() {

@@ -161,6 +161,10 @@ pub struct RepoEntry {
     pub name: String,
     pub kind: RepoKind,
     pub folder: String,
+    /// For a worktree: its main repository's folder.
+    pub main: Option<String>,
+    /// For a main repository: how many worktrees it has registered.
+    pub worktrees: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -224,6 +228,8 @@ pub async fn repos_discover(
                     name: r.name.clone(),
                     kind: r.kind,
                     folder: s(&r.folder),
+                    main: r.main.as_deref().map(s),
+                    worktrees: r.worktrees,
                 })
                 .collect(),
             problems: scan

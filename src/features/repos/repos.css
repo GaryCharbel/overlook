@@ -20,14 +20,24 @@
 }
 
 /* Repositories: one line per repository. */
-.repo-table th[scope="row"] {
+/* Fixed widths, so a long name in one row never squeezes the others. */
+.repo-table {
+  table-layout: fixed;
+}
+.repo-table thead th:nth-child(1) {
   width: 22%;
 }
-.repo-table td:nth-child(2) {
-  width: 18%;
+.repo-table thead th:nth-child(2) {
+  width: 19%;
 }
-.repo-table td:nth-child(5) {
-  width: 32%;
+.repo-table thead th:nth-child(3) {
+  width: 17%;
+}
+.repo-table thead th:nth-child(4) {
+  width: 14%;
+}
+.repo-table thead th:nth-child(5) {
+  width: 28%;
 }
 .repo-path {
   display: block;
@@ -37,6 +47,8 @@
   font-weight: 500;
 }
 .repo-kind {
+  display: inline-block;
+  white-space: nowrap;
   margin-left: var(--space-2);
   vertical-align: 0.1em;
 }
@@ -61,4 +73,20 @@
 .repo-open:hover {
   text-decoration: underline;
   text-underline-offset: 0.2em;
+}
+/* A worktree that needs a look keeps its own line under its repository. */
+.repo-sub > th {
+  padding-left: var(--space-5);
+  font-weight: 700;
+}
+.repo-sub-mark {
+  color: var(--text-muted);
+}
+.repo-sub .repo-open {
+  display: inline-block;
+  max-width: calc(100% - 1.5em);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
 }

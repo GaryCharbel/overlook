@@ -46,6 +46,9 @@ const SAMPLE_REPOS = {
     name,
     kind,
     folder: "C:\\Users\\Sample\\Desktop",
+    // The worktree belongs to design-system, which has one more elsewhere.
+    main: kind === "worktree" ? "C:/Users/Sample/Desktop/design-system" : null,
+    worktrees: name === "design-system" ? 2 : 0,
   })),
   problems: [],
   truncated: [],
@@ -433,11 +436,15 @@ test("setup: all working, light", async ({ page }) => {
 test("repos: list with status", async ({ page }) => {
   await open(page, { ok: ALL_GOOD }, { screen: "repos" });
   await expect(page.getByRole("rowheader", { name: /^website/ })).toBeVisible();
-  await expect(page.getByText("Upstream deleted")).toBeVisible();
   await expect(page.getByText("6 open PRs").first()).toBeVisible();
   await expect(page.getByText("Not on GitHub")).toBeVisible();
   await expect(page.getByText("No upstream", { exact: true })).toBeVisible();
-  await expect(page.locator(".tag", { hasText: "Worktree" })).toBeVisible();
+  // The worktree belongs to design-system ("+2 worktrees"), and because its
+  // upstream was deleted it keeps its own line under it: problems are never
+  // folded away (review of PR #46).
+  await expect(page.locator(".tag", { hasText: "+2 worktrees" })).toBeVisible();
+  await expect(page.locator(".repo-sub")).toHaveCount(1);
+  await expect(page.getByText("Upstream deleted")).toBeVisible();
   await expectNoOverflow(page);
   await page.screenshot(shot("repos-list"));
   await expect(page.getByText("2 conflicts")).toBeVisible();
