@@ -130,9 +130,14 @@ export function BranchesScreen({
           : null;
   // Busy only for the repository being fetched (the backend runs one fetch
   // at a time anyway).
+  // One fetch at a time, wherever it was started; the button says which
+  // repository is being fetched, so no result is lost by switching.
   const fetchingHere = fetch.isPending && fetch.variables === readPath;
+  const fetchingName = fetch.isPending
+    ? (list.find((r) => r.path === fetch.variables)?.name ?? "another repository")
+    : null;
   const startFetch = () => {
-    if (!readPath || readPath !== path || fetchingHere) return;
+    if (!readPath || readPath !== path || fetch.isPending) return;
     fetch.reset();
     fetch.mutate(readPath);
   };
@@ -315,11 +320,11 @@ export function BranchesScreen({
               <Button
                 variant="secondary"
                 icon={CloudDownload}
-                busy={fetchingHere}
-                aria-disabled={fetchingHere || !readPath}
+                busy={fetch.isPending}
+                aria-disabled={fetch.isPending || !readPath}
                 onClick={startFetch}
               >
-                {fetchingHere ? "Fetching…" : "Fetch"}
+                {fetchingHere ? "Fetching…" : fetchingName ? `Fetching ${fetchingName}…` : "Fetch"}
               </Button>
             </Tooltip>
             <Button

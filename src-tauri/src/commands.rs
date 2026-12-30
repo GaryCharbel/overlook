@@ -569,9 +569,10 @@ pub async fn repo_fetch(
     let store = Arc::clone(&store);
     tauri::async_runtime::spawn_blocking(move || {
         let _one_at_a_time = FETCH.lock().unwrap_or_else(|e| e.into_inner());
-        // No branch read runs mid-fetch, so none sees a half-updated set of
-        // remote-tracking branches (pruned, new ones not written yet).
-        let _no_reads = BRANCHES.lock().unwrap_or_else(|e| e.into_inner());
+        // Branch reads aren't held up (a fetch can take minutes, and reads of
+        // other repositories mustn't wait on it). A read of this repository
+        // that lands mid-fetch can see it half-updated; the screen reads it
+        // again as soon as the fetch ends.
         let folders = store.load()?.folders;
         let checked = check_paths(&folders, std::slice::from_ref(&path));
         let Some(Checked::Allowed { real, .. }) = checked.into_iter().next() else {
