@@ -1,7 +1,13 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { FolderSearch, GitBranch, RefreshCw, Search, Settings2 } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { CloudDownload, FolderSearch, GitBranch, RefreshCw, Search, Settings2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { branchesKey, useRepoBranches, type Branch, type BranchesInfo } from "../../api/branches";
+import {
+  branchesKey,
+  fetchRepo,
+  useRepoBranches,
+  type Branch,
+  type BranchesInfo,
+} from "../../api/branches";
 import { CoreError } from "../../api/core";
 import { useRepos } from "../../api/repos";
 import {
@@ -13,6 +19,7 @@ import {
   Mark,
   PageHeader,
   RichText,
+  Tooltip,
 } from "../../ui/components";
 import { Hint, plural } from "../../ui/hint";
 import { formatDay, formatWhen } from "../../ui/time";
@@ -95,6 +102,36 @@ export function BranchesScreen({
     // A read already under way isn't started again.
     if (!readPath || readPath !== path || branches.isFetching) return;
     void client.invalidateQueries({ queryKey: branchesKey(readPath) }, { cancelRefetch: false });
+  };
+  // Fetch: the only action that updates anything (GitHub's branches as
+  // remote-tracking refs). Afterwards every reading of the repository is
+  // refreshed: branches, and status and GitHub counts on Repositories.
+  const fetch = useMutation({
+    mutationFn: (p: string) => fetchRepo(p),
+    onSettled: (_data, _error, p) => {
+      void client.invalidateQueries({ queryKey: branchesKey(p) });
+      void client.invalidateQueries({ queryKey: ["status"] });
+    },
+  });
+  // Only for the repository on screen.
+  const fetchProblem =
+    fetch.variables !== readPath
+      ? null
+      : fetch.data?.state === "failed"
+        ? fetch.data
+        : fetch.error
+          ? {
+              title: fetch.error.message,
+              action:
+                fetch.error instanceof CoreError
+                  ? fetch.error.action
+                  : "Press Fetch again. If it keeps failing, restart Overlook.",
+            }
+          : null;
+  const startFetch = () => {
+    if (!readPath || readPath !== path || fetch.isPending) return;
+    fetch.reset();
+    fetch.mutate(readPath);
   };
   const sortBy = (key: SortKey) =>
     setSort((s) =>
@@ -189,6 +226,14 @@ export function BranchesScreen({
   } else if (data && bases) {
     body = (
       <>
+        {fetchProblem && (
+          <div className="notice notice-warning" role="alert">
+            <p className="tool-problem">{fetchProblem.title}</p>
+            <p className="tool-action">
+              <RichText text={fetchProblem.action} />
+            </p>
+          </div>
+        )}
         <Notices data={data} />
         {shown.length === 0 ? (
           <Card>
@@ -270,14 +315,27 @@ export function BranchesScreen({
           )
         }
         actions={
-          <Button
-            icon={RefreshCw}
-            busy={branches.isFetching}
-            aria-disabled={branches.isFetching}
-            onClick={refresh}
-          >
-            {branches.isFetching ? "Reading…" : "Refresh"}
-          </Button>
+          <>
+            <Tooltip content="Updates this repository's GitHub branches (git fetch origin --prune, no tags). Nothing else in the repository changes.">
+              <Button
+                variant="secondary"
+                icon={CloudDownload}
+                busy={fetch.isPending}
+                aria-disabled={fetch.isPending || !readPath}
+                onClick={startFetch}
+              >
+                {fetch.isPending ? "Fetching…" : "Fetch"}
+              </Button>
+            </Tooltip>
+            <Button
+              icon={RefreshCw}
+              busy={branches.isFetching}
+              aria-disabled={branches.isFetching}
+              onClick={refresh}
+            >
+              {branches.isFetching ? "Reading…" : "Refresh"}
+            </Button>
+          </>
         }
       />
       {list.length > 0 && (
@@ -379,7 +437,7 @@ function Notices({ data }: { data: Extract<BranchesInfo, { state: "ok" }> }) {
     notes.push({
       key: "github",
       title: "No GitHub branches are known for this repository (no origin, or never fetched)",
-      action: "Fetch it from a terminal with `git fetch origin` to see what's on GitHub.",
+      action: "Press Fetch to see what's on GitHub.",
     });
   }
   if (data.list.unparsed > 0) {

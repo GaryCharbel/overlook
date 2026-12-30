@@ -87,3 +87,13 @@ export function useRepoBranches(path: string | null) {
     staleTime: FIVE_MINUTES,
   });
 }
+
+/** Mirrors `commands::FetchInfo`. */
+export type FetchInfo = { state: "done" } | { state: "failed"; title: string; action: string };
+
+/** The Fetch button: `git fetch --quiet --prune --no-tags
+ * --no-auto-maintenance origin` for one repository. Only GitHub's branches
+ * (remote-tracking refs) change. */
+export function fetchRepo(path: string) {
+  return call<FetchInfo>("repo_fetch", { path });
+}

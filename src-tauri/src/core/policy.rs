@@ -349,6 +349,15 @@ const CONFIG_KEYS: &[&str] = &["init.defaultbranch", "core.bare"];
 const REMOTE_KEY_SUFFIXES: &[&str] = &[".url", ".pushurl", ".fetch"];
 const BRANCH_KEY_SUFFIXES: &[&str] = &[".remote", ".merge", ".pushremote"];
 
+/// The one allowed form of `git fetch` (after `fetch`).
+pub const FETCH_ARGS: &[&str] = &[
+    "--quiet",
+    "--prune",
+    "--no-tags",
+    "--no-auto-maintenance",
+    "origin",
+];
+
 fn check_git(args: &[&str]) -> Result<(), Refusal> {
     let (sub, rest) = (args[0], &args[1..]);
     match sub {
@@ -357,6 +366,21 @@ fn check_git(args: &[&str]) -> Result<(), Refusal> {
                 Ok(())
             } else {
                 Err(shape("git --version", "takes no arguments"))
+            }
+        }
+        // The only command that updates anything, run only from the Fetch
+        // button (decision 13): GitHub's branches as remote-tracking refs.
+        // One exact form: origin only, prune deleted branches, no tags (they
+        // would write local refs), no automatic maintenance or gc (a fetch
+        // stopped by its time limit must not leave their locks behind).
+        "fetch" => {
+            if rest == FETCH_ARGS {
+                Ok(())
+            } else {
+                Err(shape(
+                    "git fetch",
+                    "only 'fetch --quiet --prune --no-tags --no-auto-maintenance origin' is allowed",
+                ))
             }
         }
         "rev-parse" => parse(&REV_PARSE, rest).map(drop),
@@ -735,6 +759,56 @@ mod tests {
             &["config", "--get", "branch.main.description"],
         ] {
             assert!(git(args).is_err(), "should refuse {args:?}");
+        }
+    }
+
+    #[test]
+    fn fetch_is_allowed_in_exactly_one_form() {
+        let mut ok = vec!["fetch"];
+        ok.extend_from_slice(FETCH_ARGS);
+        assert!(check(Tool::Git, &ok).is_ok());
+        for bad in [
+            vec!["fetch"],
+            vec!["fetch", "origin"],
+            vec!["fetch", "--all"],
+            vec![
+                "fetch",
+                "--quiet",
+                "--prune",
+                "--no-tags",
+                "--no-auto-maintenance",
+                "upstream",
+            ],
+            vec!["fetch", "--quiet", "--prune", "--no-tags", "origin"],
+            vec![
+                "fetch",
+                "--quiet",
+                "--prune",
+                "--no-auto-maintenance",
+                "origin",
+            ],
+            vec![
+                "fetch",
+                "--quiet",
+                "--prune",
+                "--no-tags",
+                "--no-auto-maintenance",
+                "origin",
+                "main:main",
+            ],
+            vec![
+                "fetch",
+                "--quiet",
+                "--prune",
+                "--no-tags",
+                "--no-auto-maintenance",
+                "https://example.com/x.git",
+            ],
+            vec!["fetch", "--upload-pack=evil", "origin"],
+            vec!["fetch", "--prune-tags", "origin"],
+            vec!["pull"],
+        ] {
+            assert!(check(Tool::Git, &bad).is_err(), "{bad:?}");
         }
     }
 
