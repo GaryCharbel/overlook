@@ -128,8 +128,9 @@ fn an_origin_that_cant_be_reached_says_what_to_do() {
     std::fs::remove_dir_all(root.path().join("origin.git")).unwrap();
     match fetch_repo(&SystemRunner::default(), &ours) {
         FetchOutcome::Failed { title, action } => {
-            assert!(!title.is_empty());
-            assert!(action.contains("Fetch"), "{action}");
+            // Review of PR #48: a bad origin address isn't "no origin".
+            assert!(title.contains("doesn't point to a repository"), "{title}");
+            assert!(action.contains("git remote -v"), "{action}");
         }
         FetchOutcome::Done => panic!("the origin is gone"),
     }
@@ -146,4 +147,103 @@ fn no_origin_is_named() {
         }
         FetchOutcome::Done => panic!("there's no origin"),
     }
+}
+
+/// Review finding on PR #48: the repository's own refspecs used to steer
+/// the fetch. With `+refs/heads/*:refs/heads/*` and `refs/tags/*` in its
+/// config, `--prune` deleted a local branch and a tag was written. The
+/// pinned form ignores them: only refs/remotes/origin/* changes.
+#[test]
+fn a_repositorys_own_fetch_settings_cant_widen_what_changes() {
+    let (_root, mate, ours) = setup();
+    git(&ours, &["branch", "keepme"]);
+    git(
+        &ours,
+        &[
+            "config",
+            "--replace-all",
+            "remote.origin.fetch",
+            "+refs/heads/*:refs/heads/*",
+        ],
+    );
+    git(
+        &ours,
+        &[
+            "config",
+            "--add",
+            "remote.origin.fetch",
+            "refs/tags/*:refs/tags/*",
+        ],
+    );
+    git(&ours, &["config", "remote.origin.tagOpt", "--tags"]);
+    git(&ours, &["config", "fetch.recurseSubmodules", "yes"]);
+    git(&mate, &["tag", "v9"]);
+    git(&mate, &["push", "-q", "origin", "v9"]);
+    git(
+        &mate,
+        &["push", "-q", "origin", "HEAD:refs/heads/feature/new"],
+    );
+    git(&mate, &["push", "-q", "origin", "--delete", "old/topic"]);
+    let head_before = git(&ours, &["rev-parse", "HEAD"]);
+
+    assert_eq!(
+        fetch_repo(&SystemRunner::default(), &ours),
+        FetchOutcome::Done
+    );
+
+    let locals = git(
+        &ours,
+        &["for-each-ref", "--format=%(refname)", "refs/heads"],
+    );
+    assert!(
+        locals.contains("refs/heads/keepme"),
+        "local branch survives: {locals}"
+    );
+    assert!(
+        !locals.contains("feature/new"),
+        "nothing fetched into local branches: {locals}"
+    );
+    assert_eq!(git(&ours, &["tag", "--list"]), "", "no tags written");
+    assert_eq!(git(&ours, &["rev-parse", "HEAD"]), head_before);
+    let remotes = remote_branches(&ours);
+    assert!(
+        remotes.contains(&"refs/remotes/origin/feature/new".to_string()),
+        "{remotes:?}"
+    );
+    assert!(
+        !remotes.contains(&"refs/remotes/origin/old/topic".to_string()),
+        "pruned: {remotes:?}"
+    );
+}
+
+/// Review finding on PR #48: fetch ran the repository's
+/// reference-transaction hook. Hooks are off for every git command.
+#[test]
+fn repository_hooks_dont_run() {
+    let (_root, mate, ours) = setup();
+    let marker = ours.join("hook-ran");
+    let hook = ours
+        .join(".git")
+        .join("hooks")
+        .join("reference-transaction");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\necho ran >> '{}'\n",
+            marker.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    // Also through core.hooksPath.
+    git(&ours, &["config", "core.hooksPath", ".git/hooks"]);
+    git(
+        &mate,
+        &["push", "-q", "origin", "HEAD:refs/heads/feature/hooked"],
+    );
+    assert_eq!(
+        fetch_repo(&SystemRunner::default(), &ours),
+        FetchOutcome::Done
+    );
+    assert!(remote_branches(&ours).contains(&"refs/remotes/origin/feature/hooked".to_string()));
+    assert!(!marker.exists(), "the hook must not run");
 }

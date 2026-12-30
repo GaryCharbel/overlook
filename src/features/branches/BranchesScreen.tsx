@@ -128,8 +128,11 @@ export function BranchesScreen({
                   : "Press Fetch again. If it keeps failing, restart Overlook.",
             }
           : null;
+  // Busy only for the repository being fetched (the backend runs one fetch
+  // at a time anyway).
+  const fetchingHere = fetch.isPending && fetch.variables === readPath;
   const startFetch = () => {
-    if (!readPath || readPath !== path || fetch.isPending) return;
+    if (!readPath || readPath !== path || fetchingHere) return;
     fetch.reset();
     fetch.mutate(readPath);
   };
@@ -226,14 +229,6 @@ export function BranchesScreen({
   } else if (data && bases) {
     body = (
       <>
-        {fetchProblem && (
-          <div className="notice notice-warning" role="alert">
-            <p className="tool-problem">{fetchProblem.title}</p>
-            <p className="tool-action">
-              <RichText text={fetchProblem.action} />
-            </p>
-          </div>
-        )}
         <Notices data={data} />
         {shown.length === 0 ? (
           <Card>
@@ -320,11 +315,11 @@ export function BranchesScreen({
               <Button
                 variant="secondary"
                 icon={CloudDownload}
-                busy={fetch.isPending}
-                aria-disabled={fetch.isPending || !readPath}
+                busy={fetchingHere}
+                aria-disabled={fetchingHere || !readPath}
                 onClick={startFetch}
               >
-                {fetch.isPending ? "Fetching…" : "Fetch"}
+                {fetchingHere ? "Fetching…" : "Fetch"}
               </Button>
             </Tooltip>
             <Button
@@ -410,6 +405,14 @@ export function BranchesScreen({
           ? `${plural(data.list.branches.length, "branch", "branches")}${filtering ? `, ${shown.length} shown` : ""}`
           : ""}
       </p>
+      {fetchProblem && (
+        <div className="notice notice-warning" role="alert">
+          <p className="tool-problem">{fetchProblem.title}</p>
+          <p className="tool-action">
+            <RichText text={fetchProblem.action} />
+          </p>
+        </div>
+      )}
       {body}
     </>
   );
