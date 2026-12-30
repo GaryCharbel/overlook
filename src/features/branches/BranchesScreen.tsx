@@ -76,8 +76,9 @@ export function BranchesScreen({
     dir: "desc",
   });
 
+  // Nothing from the previous repository while a new pick is pending.
   const data: Extract<BranchesInfo, { state: "ok" }> | undefined =
-    branches.data?.state === "ok" ? branches.data : undefined;
+    branches.data?.state === "ok" && readPath === path ? branches.data : undefined;
   const shown = useMemo(() => {
     if (!data) return [];
     const filtered = filterBranches(data.list.branches, { query, place, notMerged, inWorktree });
@@ -92,7 +93,7 @@ export function BranchesScreen({
   };
   const refresh = () => {
     // A read already under way isn't started again.
-    if (!readPath || branches.isFetching) return;
+    if (!readPath || readPath !== path || branches.isFetching) return;
     void client.invalidateQueries({ queryKey: branchesKey(readPath) }, { cancelRefetch: false });
   };
   const sortBy = (key: SortKey) =>
@@ -460,6 +461,7 @@ function BranchRow({
           title={`${b.lastCommit.subject}${b.lastCommit.author ? ` · ${b.lastCommit.author}` : ""}`}
         >
           {b.lastCommit.subject || "(no message)"}
+          {b.lastCommit.author ? ` · ${b.lastCommit.author}` : ""}
         </span>
       </td>
       <td className="cell-muted">
