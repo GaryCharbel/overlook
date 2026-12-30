@@ -37,6 +37,8 @@
   font-weight: 500;
 }
 .repo-kind {
+  display: inline-block;
+  white-space: nowrap;
   margin-left: var(--space-2);
   vertical-align: 0.1em;
 }
@@ -61,4 +63,9 @@
 .repo-open:hover {
   text-decoration: underline;
   text-underline-offset: 0.2em;
+}
+/* A folded worktree with uncommitted changes needs attention. */
+.tag-attention {
+  border-color: var(--warning);
+  color: var(--warning);
 }

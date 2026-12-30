@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { branchesKey, useRepoBranches, type Branch, type BranchesInfo } from "../../api/branches";
 import { CoreError } from "../../api/core";
 import { useRepos } from "../../api/repos";
+import { foldWorktrees } from "../repos/fold";
 import {
   Button,
   Card,
@@ -55,7 +56,9 @@ export function BranchesScreen({
 }) {
   const repos = useRepos();
   const client = useQueryClient();
-  const list = repos.data?.repos ?? [];
+  // A worktree shares its repository's branches: only repositories (and
+  // worktrees whose repository isn't listed) are offered.
+  const list = useMemo(() => foldWorktrees(repos.data?.repos ?? []).shown, [repos.data]);
   // The remembered repository, or the first one when it's gone.
   const path = list.some((r) => r.path === repoPath) ? repoPath : (list[0]?.path ?? null);
   // Read a newly picked repository after a short pause, so arrowing through

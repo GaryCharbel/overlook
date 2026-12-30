@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useMemo, useState } from "react";
 import { useGithubLastGood, useRepoGithub } from "../../api/github";
 import { useRepoStatus } from "../../api/status";
+import { foldWorktrees, worktreesLabel } from "./fold";
 import { githubNote, RepoGithubLine } from "./RepoGithubLine";
 import { ChangesCell, Dash, headText, UpstreamCell } from "./RepoStatusLine";
 import { CoreError } from "../../api/core";
@@ -77,6 +78,8 @@ export function ReposScreen({
     for (const r of data?.repos ?? []) seen.set(r.name, (seen.get(r.name) ?? 0) + 1);
     return new Set([...seen].filter(([, n]) => n > 1).map(([name]) => name));
   }, [data]);
+  // Worktrees fold into their repository's line (decision 13).
+  const folded = useMemo(() => foldWorktrees(data?.repos ?? []), [data]);
   const readings = useMemo(
     () => new Map(status.data?.repos.map((r) => [r.path, r.reading]) ?? []),
     [status.data],
@@ -92,8 +95,8 @@ export function ReposScreen({
           data.folders > 0 && (
             <>
               <span>
-                <strong>{data.repos.length}</strong>{" "}
-                {data.repos.length === 1 ? "repository" : "repositories"} in {data.folders}{" "}
+                <strong>{folded.shown.length}</strong>{" "}
+                {folded.shown.length === 1 ? "repository" : "repositories"} in {data.folders}{" "}
                 {data.folders === 1 ? "folder" : "folders"}
               </span>
               <span className="checked-at">
@@ -236,7 +239,7 @@ export function ReposScreen({
                   </tr>
                 </thead>
                 <tbody>
-                  {data.repos.map((r) => {
+                  {folded.shown.map((r) => {
                     const reading =
                       readings.get(r.path) ??
                       (status.error
@@ -262,6 +265,20 @@ export function ReposScreen({
                             offline: false,
                           } as const)
                         : undefined);
+                    const worktrees = folded.worktreesOf.get(r.path) ?? [];
+                    const withChanges = worktrees
+                      .filter((w) => {
+                        const wr = readings.get(w.path);
+                        return (
+                          wr?.state === "ok" &&
+                          wr.status.changedEntries +
+                            wr.status.untrackedItems +
+                            wr.status.conflicted >
+                            0
+                        );
+                      })
+                      .map((w) => w.name);
+                    const wtLabel = worktreesLabel(r, worktrees, withChanges);
                     const notes = [
                       reading?.state === "failed" ? reading : null,
                       githubNote(gh),
@@ -291,6 +308,17 @@ export function ReposScreen({
                               <Tooltip content={KIND_LABEL[r.kind].help}>
                                 <span className="tag repo-kind" tabIndex={0}>
                                   {KIND_LABEL[r.kind].label}
+                                </span>
+                              </Tooltip>
+                            )}
+                            {wtLabel && (
+                              <Tooltip content={wtLabel.tip}>
+                                <span
+                                  className={`tag repo-kind${wtLabel.attention ? " tag-attention" : ""}`}
+                                  tabIndex={0}
+                                >
+                                  {wtLabel.text}
+                                  <span className="visually-hidden">: {wtLabel.tip}</span>
                                 </span>
                               </Tooltip>
                             )}
