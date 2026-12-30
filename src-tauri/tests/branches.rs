@@ -236,8 +236,10 @@ fn reads_every_branch_with_where_it_lives_and_whether_its_merged() {
     assert_eq!(wip.place, Place::Local);
     let wt = wip.worktree.as_deref().expect("open in the worktree");
     assert!(!wip.worktree_missing);
+    // Git reports the long path; temporary folders can be short (8.3) names.
+    let long = overlook_lib::sources::status::real_path(&s.worktree).unwrap();
     assert!(
-        overlook_lib::core::branches::same_folder(wt, &s.worktree.to_string_lossy()),
+        overlook_lib::core::branches::same_folder(wt, &long.to_string_lossy()),
         "{wt} vs {:?}",
         s.worktree
     );

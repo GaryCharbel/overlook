@@ -351,7 +351,12 @@ fn read_once(runner: &dyn Runner, repo: &Path) -> Attempt {
         Err(reading) => return Done(*reading),
     };
     let (prs, merged_prs) = merged_prs(runner, repo);
-    let here = repo.to_string_lossy();
+    // Git reports worktree folders by their full (long) path; compare with
+    // this folder's, not a short 8.3 form such as `RUNNER~1`.
+    let here = crate::sources::status::real_path(repo)
+        .unwrap_or_else(|| repo.to_path_buf())
+        .to_string_lossy()
+        .into_owned();
     let mut list = read_branches(&out, &bases, &prs, &here);
     // Git keeps listing a worktree whose folder was deleted by hand.
     for b in &mut list.branches {
