@@ -5,7 +5,9 @@ use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::core::discovery::{MAX_DEPTH, MAX_VISITS, RepoKind, kind_from_git_file, should_descend};
+use crate::core::discovery::{
+    MAX_DEPTH, MAX_VISITS, RepoKind, kind_from_git_file, should_descend, worktree_main,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundRepo {
@@ -15,6 +17,28 @@ pub struct FoundRepo {
     pub kind: RepoKind,
     /// The chosen folder it was found under.
     pub folder: PathBuf,
+    /// For a worktree: its main repository's folder (wherever it is).
+    pub main: Option<PathBuf>,
+    /// For a main repository: how many worktrees Git has registered for it
+    /// (wherever they are, including ones whose folder was deleted).
+    pub worktrees: u32,
+}
+
+/// A worktree's main repository, from its `.git` file.
+fn main_of(dir: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(dir.join(".git")).ok()?;
+    worktree_main(&text).map(PathBuf::from)
+}
+
+/// How many worktrees a main repository has registered: the folders in
+/// `.git/worktrees` (a folder listing, no git).
+fn worktree_count(dir: &Path) -> u32 {
+    fs::read_dir(dir.join(".git").join("worktrees")).map_or(0, |entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .count() as u32
+    })
 }
 
 /// Something the scan couldn't read. Shown, never silently skipped.
@@ -83,6 +107,14 @@ pub fn scan_folder_with(folder: &Path, max_visits: usize) -> Scan {
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_else(|| dir.display().to_string()),
+                    main: (kind == RepoKind::Worktree)
+                        .then(|| main_of(&dir))
+                        .flatten(),
+                    worktrees: if kind == RepoKind::Main {
+                        worktree_count(&dir)
+                    } else {
+                        0
+                    },
                     path: dir,
                     kind,
                     folder: folder.to_path_buf(),

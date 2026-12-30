@@ -8,6 +8,10 @@ export interface RepoEntry {
   kind: "main" | "worktree" | "linked";
   /** The chosen folder it was found under. */
   folder: string;
+  /** For a worktree: its main repository's folder. */
+  main?: string | null;
+  /** For a main repository: how many worktrees it has registered. */
+  worktrees?: number;
 }
 
 export interface DiscoverResult {

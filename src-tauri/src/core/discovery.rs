@@ -82,9 +82,55 @@ pub fn kind_from_git_file(contents: &str) -> Option<RepoKind> {
     })
 }
 
+/// For a worktree's `.git` file (`gitdir: <main>/.git/worktrees/<name>`),
+/// the main repository's folder `<main>`, with the path's own separators.
+/// None for anything else (or a relative path, which Git doesn't write for
+/// worktrees).
+pub fn worktree_main(contents: &str) -> Option<String> {
+    let target = contents
+        .lines()
+        .next()?
+        .trim()
+        .strip_prefix("gitdir:")?
+        .trim()
+        .trim_end_matches(['/', '\\']);
+    let is_absolute =
+        target.starts_with(['/', '\\']) || (target.len() > 2 && target.as_bytes()[1] == b':');
+    if !is_absolute {
+        return None;
+    }
+    // Drop `<name>`, then `worktrees`, then `.git`.
+    let cut = |s: &str| {
+        s.rfind(['/', '\\'])
+            .map(|i| (s[..i].to_string(), s[i + 1..].to_string()))
+    };
+    let (rest, _name) = cut(target)?;
+    let (rest, worktrees) = cut(&rest)?;
+    let (main, git) = cut(&rest)?;
+    (worktrees == "worktrees" && git.eq_ignore_ascii_case(".git") && !main.is_empty())
+        .then_some(main)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_a_worktrees_main_repository() {
+        assert_eq!(
+            worktree_main("gitdir: C:/code/app/.git/worktrees/feature-x\n"),
+            Some("C:/code/app".into())
+        );
+        assert_eq!(
+            worktree_main("gitdir: C:\\code\\app\\.git\\worktrees\\x"),
+            Some("C:\\code\\app".into())
+        );
+        // A submodule, a relative path, or a stray worktrees folder: none.
+        assert_eq!(worktree_main("gitdir: C:/code/app/.git/modules/lib"), None);
+        assert_eq!(worktree_main("gitdir: ../.git/worktrees/x"), None);
+        assert_eq!(worktree_main("gitdir: D:/worktrees/x"), None);
+        assert_eq!(worktree_main(""), None);
+    }
 
     #[test]
     fn skips_dependency_build_and_hidden_folders_everywhere() {
