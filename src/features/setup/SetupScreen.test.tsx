@@ -11,6 +11,7 @@ const folders = vi.fn();
 const repos = vi.fn();
 const statuses = vi.fn();
 const githubFn = vi.fn();
+const branchesFn = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: unknown) =>
     cmd.startsWith("folders_")
@@ -21,10 +22,12 @@ vi.mock("@tauri-apps/api/core", () => ({
           ? statuses(cmd, args)
           : cmd === "repos_github"
             ? githubFn(cmd, args)
-            : invoke(cmd, args),
+            : cmd === "repo_branches"
+              ? branchesFn(cmd, args)
+              : invoke(cmd, args),
 }));
 
-function renderApp(initialRoute: "setup" | "repos" | "pulls" = "setup") {
+function renderApp(initialRoute: "setup" | "repos" | "pulls" | "branches" = "setup") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<App client={client} initialRoute={initialRoute} />);
 }
@@ -47,6 +50,7 @@ beforeEach(() => {
   folders.mockReset();
   folders.mockResolvedValue([]);
   githubFn.mockReset();
+  branchesFn.mockReset();
   githubFn.mockResolvedValue({ repos: [], fetchedAt: 1 });
   statuses.mockReset();
   statuses.mockResolvedValue({ repos: [], checkedAt: 1 });
@@ -888,7 +892,7 @@ describe("Pull requests screen", () => {
 
   it("is reached with Ctrl+2 and its title takes focus", async () => {
     await showPulls([{ path: "C:\\Sample\\app", github: ok(appPulls) }]);
-    fireEvent.keyDown(window, { key: "3", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "4", ctrlKey: true });
     await screen.findByRole("heading", { name: "Setup", level: 1 });
     fireEvent.keyDown(window, { key: "2", ctrlKey: true });
     const title = await screen.findByRole("heading", { name: "Pull requests", level: 1 });
@@ -922,5 +926,176 @@ describe("Pull requests screen", () => {
     invoke.mockImplementation(async (cmd: string) => (cmd === "pull_open" ? null : allGood));
     fireEvent.click(screen.getByRole("button", { name: /^Add search/ }));
     await waitFor(() => expect(screen.queryByText(/Windows couldn't open the browser/)).toBeNull());
+  });
+});
+
+describe("Branches screen", () => {
+  const twoRepos = {
+    repos: [
+      { path: "C:\\Sample\\app", name: "app", kind: "main", folder: "C:\\Sample" },
+      { path: "C:\\Sample\\site", name: "site", kind: "main", folder: "C:\\Sample" },
+    ],
+    problems: [],
+    truncated: [],
+    folders: 1,
+    scannedAt: 1767000000,
+  };
+  const bases = {
+    workingName: "develop",
+    workingRef: "refs/remotes/origin/develop",
+    mainName: "main",
+    mainRef: "refs/remotes/origin/main",
+  };
+  const branch = (over: object) => ({
+    name: "feature/x",
+    place: "both",
+    vsGithub: { kind: "tracking", ahead: 0, behind: 0 },
+    current: false,
+    worktree: null,
+    worktreeMissing: false,
+    merged: { kind: "no" },
+    reachedMain: false,
+    vsWorking: { ahead: 2, behind: 1 },
+    lastCommit: { at: 1767000000, author: "Octo Cat", subject: "Add things" },
+    ...over,
+  });
+  const reading = (over: object = {}) => ({
+    state: "ok",
+    list: {
+      bases,
+      unparsed: 0,
+      githubKnown: true,
+      branches: [
+        branch({ name: "develop", merged: { kind: "base" }, current: true, vsWorking: null }),
+        branch({ name: "feature/search", vsGithub: { kind: "tracking", ahead: 2, behind: 0 } }),
+        branch({
+          name: "fix/merged",
+          place: "local",
+          vsGithub: { kind: "notTracking" },
+          merged: { kind: "byAncestry" },
+          worktree: "C:/Work/app-fix",
+          vsWorking: { ahead: 0, behind: 3 },
+        }),
+        branch({
+          name: "feat/squashed",
+          place: "github",
+          vsGithub: null,
+          merged: { kind: "byPullRequest", number: 12 },
+          reachedMain: null,
+        }),
+      ],
+    },
+    fetched: { kind: "at", at: 1767000000 },
+    mergedPrs: { state: "read", complete: true },
+    readAt: 1767003600,
+    ...over,
+  });
+  const showBranches = async (reply: object) => {
+    repos.mockResolvedValue(twoRepos);
+    branchesFn.mockResolvedValue(reply);
+    renderApp("branches");
+    await screen.findByRole("heading", { name: "Branches", level: 1 });
+  };
+
+  it("lists every branch with where it lives and whether it's merged", async () => {
+    await showBranches(reading());
+    const row = (name: string) =>
+      within(screen.getByRole("rowheader", { name: new RegExp(`^${name}`) }).closest("tr")!);
+    await screen.findByRole("rowheader", { name: /^feature\/search/ });
+    expect(branchesFn).toHaveBeenCalledWith("repo_branches", { path: "C:\\Sample\\app" });
+    expect(row("feature/search").getByText("Both")).toBeTruthy();
+    expect(row("feature/search").getByText("↑2")).toBeTruthy();
+    expect(row("feature/search").getByText("Not merged")).toBeTruthy();
+    expect(row("fix/merged").getByText("This PC only")).toBeTruthy();
+    expect(row("fix/merged").getByText("Merged")).toBeTruthy();
+    expect(row("fix/merged").getByText("open in app-fix")).toBeTruthy();
+    expect(row("feat/squashed").getByText("GitHub only")).toBeTruthy();
+    expect(row("feat/squashed").getByText("Merged (PR #12)")).toBeTruthy();
+    expect(row("develop").getByText("checked out here")).toBeTruthy();
+    expect(document.querySelector(".page-meta")?.textContent).toMatch(
+      /4 branches, compared with develop/,
+    );
+    expect(screen.getByText(/GitHub as of/)).toBeTruthy();
+  });
+
+  it("filters and sorts", async () => {
+    await showBranches(reading());
+    await screen.findByRole("rowheader", { name: /^feature\/search/ });
+    fireEvent.click(screen.getByRole("button", { name: "Not merged" }));
+    expect(screen.queryByRole("rowheader", { name: /^fix\/merged/ })).toBeNull();
+    expect(screen.getByText("1 of 4 shown")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    fireEvent.click(screen.getByRole("button", { name: "This PC only" }));
+    expect(screen.getAllByRole("rowheader").map((h) => h.textContent)).toEqual([
+      expect.stringContaining("fix/merged"),
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    fireEvent.click(screen.getByRole("button", { name: "Branch" }));
+    expect(screen.getAllByRole("rowheader")[0]?.textContent).toContain("develop");
+    expect(screen.getByRole("columnheader", { name: /Branch/ }).getAttribute("aria-sort")).toBe(
+      "ascending",
+    );
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search branches" }), {
+      target: { value: "nothing-like-this" },
+    });
+    expect(screen.getByText("No branches match")).toBeTruthy();
+  });
+
+  it("says what it couldn't tell: merged pull requests, never fetched, no GitHub", async () => {
+    await showBranches(
+      reading({
+        mergedPrs: {
+          state: "failed",
+          title: "The GitHub CLI isn't signed in",
+          action: "Run `gh auth login` in a terminal, then press F5.",
+          offline: false,
+        },
+        fetched: { kind: "never" },
+        list: { ...reading().list, githubKnown: false },
+      }),
+    );
+    expect(await screen.findByText(/may show as not merged/)).toBeTruthy();
+    expect(screen.getByText("gh auth login")).toBeTruthy();
+    expect(screen.getByText("Never fetched")).toBeTruthy();
+    expect(
+      within(screen.getByRole("alert")).getByText(/No GitHub branches are known/),
+    ).toBeTruthy();
+    // Without GitHub, "This PC only" isn't claimed.
+    const table = within(document.querySelector(".branch-table tbody") as HTMLElement);
+    expect(table.queryByText("This PC only")).toBeNull();
+    expect(table.getByText("This PC")).toBeTruthy();
+  });
+
+  it("switches repository and remembers it", async () => {
+    await showBranches(reading());
+    await screen.findByRole("rowheader", { name: /^feature\/search/ });
+    fireEvent.change(screen.getByRole("combobox", { name: "Repository" }), {
+      target: { value: "C:\\Sample\\site" },
+    });
+    await waitFor(() =>
+      expect(branchesFn).toHaveBeenCalledWith("repo_branches", { path: "C:\\Sample\\site" }),
+    );
+    expect(localStorage.getItem("overlook.branchesRepo")).toBe("C:\\Sample\\site");
+  });
+
+  it("a repository's name on Repositories opens its branches", async () => {
+    repos.mockResolvedValue(twoRepos);
+    branchesFn.mockResolvedValue(reading());
+    renderApp("repos");
+    fireEvent.click(await screen.findByRole("button", { name: /^site: show its branches/ }));
+    expect(await screen.findByRole("heading", { name: "Branches", level: 1 })).toBeTruthy();
+    await waitFor(() =>
+      expect(branchesFn).toHaveBeenCalledWith("repo_branches", { path: "C:\\Sample\\site" }),
+    );
+  });
+
+  it("shows why a repository's branches couldn't be read", async () => {
+    await showBranches({
+      state: "failed",
+      title: "This Git is too old to compare branches (Overlook needs Git 2.41 or newer)",
+      action: "Update Git for Windows (`winget upgrade Git.Git`), then press F5.",
+    });
+    expect(await screen.findByText(/needs Git 2.41 or newer/)).toBeTruthy();
+    expect(screen.getByText("winget upgrade Git.Git")).toBeTruthy();
   });
 });

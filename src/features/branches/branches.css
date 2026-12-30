@@ -1,0 +1,131 @@
+.br-toolbar {
+  flex-wrap: wrap;
+}
+.br-repo {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.br-repo-label {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+.br-repo select {
+  min-height: 2.25rem;
+  max-width: 16rem;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 700;
+}
+
+/* A row of mutually exclusive choices. */
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.segmented button {
+  min-height: 2rem;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  cursor: pointer;
+}
+.segmented button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+/* Sortable column headers. */
+.sort-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.sort-button:hover {
+  color: var(--text);
+}
+th[aria-sort="ascending"] .sort-button::after {
+  content: " ↑";
+}
+th[aria-sort="descending"] .sort-button::after {
+  content: " ↓";
+}
+
+.branch-table {
+  table-layout: fixed;
+}
+/* Headers name the compared branch ("Merged into develop"): wrap, never
+   run into the next column. */
+.branch-table thead th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+.br-col-name {
+  width: 25%;
+}
+.br-col-where {
+  width: 14%;
+}
+.br-col-merged {
+  width: 16%;
+}
+.br-col-main {
+  width: 11%;
+}
+.br-col-vs {
+  width: 10%;
+}
+.br-col-commit {
+  width: 24%;
+}
+.branch-table th[scope="row"] {
+  font-weight: 400;
+}
+.br-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+.br-name svg {
+  flex: none;
+  color: var(--accent);
+}
+.br-here,
+.br-wt {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+.br-wt .mark {
+  white-space: normal;
+}
+.br-subject {
+  display: block;
+  color: var(--text);
+  font-weight: 600;
+}

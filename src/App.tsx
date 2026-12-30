@@ -2,9 +2,12 @@ import * as RadixTooltip from "@radix-ui/react-tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Shell, type Route } from "./app/Shell";
+import { BranchesScreen } from "./features/branches/BranchesScreen";
 import { PullsScreen } from "./features/pulls/PullsScreen";
 import { ReposScreen } from "./features/repos/ReposScreen";
 import { SetupScreen } from "./features/setup/SetupScreen";
+
+const BRANCHES_REPO_KEY = "overlook.branchesRepo";
 
 export function makeQueryClient() {
   return new QueryClient({
@@ -22,6 +25,22 @@ export default function App({
 }) {
   const [queryClient] = useState(() => client ?? makeQueryClient());
   const [route, setRoute] = useState<Route>(initialRoute);
+  // The repository on the Branches screen, remembered between runs.
+  const [branchesRepo, setBranchesRepo] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(BRANCHES_REPO_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const pickBranchesRepo = (path: string) => {
+    setBranchesRepo(path);
+    try {
+      localStorage.setItem(BRANCHES_REPO_KEY, path);
+    } catch {
+      // Not remembered; still shown for this run.
+    }
+  };
 
   // After switching screens (not on first load), move focus to the new
   // screen's title: the button that switched may no longer exist. Compared
@@ -37,9 +56,21 @@ export default function App({
       <RadixTooltip.Provider delayDuration={300}>
         <Shell route={route} onNavigate={setRoute}>
           {route === "repos" ? (
-            <ReposScreen onOpenSetup={() => setRoute("setup")} />
+            <ReposScreen
+              onOpenSetup={() => setRoute("setup")}
+              onOpenBranches={(path) => {
+                pickBranchesRepo(path);
+                setRoute("branches");
+              }}
+            />
           ) : route === "pulls" ? (
             <PullsScreen onOpenSetup={() => setRoute("setup")} />
+          ) : route === "branches" ? (
+            <BranchesScreen
+              repoPath={branchesRepo}
+              onPickRepo={pickBranchesRepo}
+              onOpenSetup={() => setRoute("setup")}
+            />
           ) : (
             <SetupScreen />
           )}
