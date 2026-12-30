@@ -563,9 +563,10 @@ pub enum FetchInfo {
 /// One fetch at a time.
 static FETCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// The Fetch button: updates one repository's GitHub branches
-/// (`git fetch --quiet --prune --no-tags --no-auto-maintenance origin`).
-/// The only command that changes anything, and only remote-tracking refs.
+/// The Fetch button: updates one repository's copies of its GitHub
+/// branches (`core::policy::FETCH_ARGS`, pinned to
+/// `+refs/heads/*:refs/remotes/origin/*`). The only command that changes
+/// anything: `refs/remotes/origin/*`, plus FETCH_HEAD and objects.
 /// Same folder boundary as the readers.
 #[tauri::command]
 pub async fn repo_fetch(
