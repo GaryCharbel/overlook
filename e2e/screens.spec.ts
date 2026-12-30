@@ -335,6 +335,7 @@ async function open(
           }
           if (cmd === "pull_open") return Promise.resolve(null);
           if (cmd === "repo_branches") return Promise.resolve(branches);
+          if (cmd === "repo_fetch") return Promise.resolve({ state: "done" });
           if (cmd !== "tools_status") return Promise.reject(`unexpected command ${cmd}`);
           return reply === "never"
             ? new Promise(() => {})
@@ -606,11 +607,27 @@ test("branches: 200% text still fits", async ({ page }) => {
   await page.screenshot(shot("branches-text-200"));
 });
 
+test("branches: Fetch", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "branches" });
+  await expect(page.getByText("Merged (PR #44)")).toBeVisible();
+  await page.getByRole("button", { name: "Fetch", exact: true }).click();
+  const calls = () => page.evaluate(() => (window as unknown as { __calls: string[] }).__calls);
+  await expect.poll(calls).toContain("repo_fetch");
+});
+
 test("keyboard: the Branches screen", async ({ page }) => {
   await open(page, { ok: ALL_GOOD }, { screen: "branches" });
   await expect(page.getByText("Merged (PR #44)")).toBeVisible();
   const reached = await tabThrough(page, 30);
-  for (const name of ["Refresh", "All", "Not merged", "In a worktree", "Branch", "Updated"]) {
+  for (const name of [
+    "Fetch",
+    "Refresh",
+    "All",
+    "Not merged",
+    "In a worktree",
+    "Branch",
+    "Updated",
+  ]) {
     expect(reached).toContain(name);
   }
   expect(reached.some((n) => n === "Search branches")).toBe(true);

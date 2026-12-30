@@ -349,6 +349,22 @@ const CONFIG_KEYS: &[&str] = &["init.defaultbranch", "core.bare"];
 const REMOTE_KEY_SUFFIXES: &[&str] = &[".url", ".pushurl", ".fetch"];
 const BRANCH_KEY_SUFFIXES: &[&str] = &[".remote", ".merge", ".pushremote"];
 
+/// The one allowed form of `git fetch` (after `fetch`). The refspec is
+/// pinned and `--refmap=` drops the repository's own `remote.origin.fetch`,
+/// so whatever a repository's settings say, only `refs/remotes/origin/*`
+/// can change: no local branch is pruned, no tag is written (review of PR
+/// #48; owner approved this form).
+pub const FETCH_ARGS: &[&str] = &[
+    "--quiet",
+    "--prune",
+    "--no-tags",
+    "--no-auto-maintenance",
+    "--no-recurse-submodules",
+    "--refmap=",
+    "origin",
+    "+refs/heads/*:refs/remotes/origin/*",
+];
+
 fn check_git(args: &[&str]) -> Result<(), Refusal> {
     let (sub, rest) = (args[0], &args[1..]);
     match sub {
@@ -357,6 +373,23 @@ fn check_git(args: &[&str]) -> Result<(), Refusal> {
                 Ok(())
             } else {
                 Err(shape("git --version", "takes no arguments"))
+            }
+        }
+        // The only command that updates anything, run only from the Fetch
+        // button (decision 13): GitHub's branches as remote-tracking refs.
+        // One exact form (FETCH_ARGS): origin only, a pinned refspec into
+        // refs/remotes/origin/* with the repository's own refspecs ignored,
+        // prune deleted branches, no tags (they would write local refs), no
+        // submodules (other repositories), no automatic maintenance or gc (a
+        // fetch stopped by its time limit must not leave their locks behind).
+        "fetch" => {
+            if rest == FETCH_ARGS {
+                Ok(())
+            } else {
+                Err(shape(
+                    "git fetch",
+                    "only 'fetch --quiet --prune --no-tags --no-auto-maintenance --no-recurse-submodules --refmap= origin +refs/heads/*:refs/remotes/origin/*' is allowed",
+                ))
             }
         }
         "rev-parse" => parse(&REV_PARSE, rest).map(drop),
@@ -735,6 +768,58 @@ mod tests {
             &["config", "--get", "branch.main.description"],
         ] {
             assert!(git(args).is_err(), "should refuse {args:?}");
+        }
+    }
+
+    #[test]
+    fn fetch_is_allowed_in_exactly_one_form() {
+        let mut ok = vec!["fetch"];
+        ok.extend_from_slice(FETCH_ARGS);
+        assert!(check(Tool::Git, &ok).is_ok());
+        // The pinned form ignores repository refspecs and submodules.
+        assert!(FETCH_ARGS.contains(&"--refmap="));
+        assert!(FETCH_ARGS.contains(&"--no-recurse-submodules"));
+        assert!(FETCH_ARGS.contains(&"+refs/heads/*:refs/remotes/origin/*"));
+        let with = |f: &dyn Fn(&mut Vec<&'static str>)| {
+            let mut v = vec!["fetch"];
+            v.extend_from_slice(FETCH_ARGS);
+            f(&mut v);
+            v
+        };
+        for bad in [
+            vec!["fetch"],
+            vec!["fetch", "origin"],
+            vec!["fetch", "--all"],
+            // The form approved before the review of PR #48: refused now.
+            vec![
+                "fetch",
+                "--quiet",
+                "--prune",
+                "--no-tags",
+                "--no-auto-maintenance",
+                "origin",
+            ],
+            with(&|v| {
+                v.pop();
+            }),
+            with(&|v| v.push("main:main")),
+            with(&|v| {
+                let last = v.len() - 1;
+                v[last] = "+refs/heads/*:refs/heads/*";
+            }),
+            with(&|v| {
+                let i = v.iter().position(|a| *a == "origin").unwrap();
+                v[i] = "upstream";
+            }),
+            with(&|v| {
+                let i = v.iter().position(|a| *a == "--refmap=").unwrap();
+                v.remove(i);
+            }),
+            with(&|v| v.insert(1, "--upload-pack=evil")),
+            vec!["fetch", "--prune-tags", "origin"],
+            vec!["pull"],
+        ] {
+            assert!(check(Tool::Git, &bad).is_err(), "{bad:?}");
         }
     }
 

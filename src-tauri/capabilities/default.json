@@ -15,6 +15,7 @@
     "allow-repos-status",
     "allow-repos-github",
     "allow-pull-open",
-    "allow-repo-branches"
+    "allow-repo-branches",
+    "allow-repo-fetch"
   ]
 }

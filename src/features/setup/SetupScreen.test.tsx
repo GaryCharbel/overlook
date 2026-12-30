@@ -12,6 +12,7 @@ const repos = vi.fn();
 const statuses = vi.fn();
 const githubFn = vi.fn();
 const branchesFn = vi.fn();
+const fetchFn = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: unknown) =>
     cmd.startsWith("folders_")
@@ -24,7 +25,9 @@ vi.mock("@tauri-apps/api/core", () => ({
             ? githubFn(cmd, args)
             : cmd === "repo_branches"
               ? branchesFn(cmd, args)
-              : invoke(cmd, args),
+              : cmd === "repo_fetch"
+                ? fetchFn(cmd, args)
+                : invoke(cmd, args),
 }));
 
 function renderApp(initialRoute: "setup" | "repos" | "pulls" | "branches" = "setup") {
@@ -51,6 +54,7 @@ beforeEach(() => {
   folders.mockResolvedValue([]);
   githubFn.mockReset();
   branchesFn.mockReset();
+  fetchFn.mockReset();
   githubFn.mockResolvedValue({ repos: [], fetchedAt: 1 });
   statuses.mockReset();
   statuses.mockResolvedValue({ repos: [], checkedAt: 1 });
@@ -1096,6 +1100,26 @@ describe("Branches screen", () => {
     await waitFor(() =>
       expect(branchesFn).toHaveBeenCalledWith("repo_branches", { path: "C:\\Sample\\site" }),
     );
+  });
+
+  it("Fetch updates GitHub's branches, then reads them again; failures say what to do", async () => {
+    await showBranches(reading());
+    await screen.findByRole("rowheader", { name: /^feature\/search/ });
+    fetchFn.mockResolvedValue({ state: "done" });
+    const calls = branchesFn.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Fetch" }));
+    await waitFor(() =>
+      expect(fetchFn).toHaveBeenCalledWith("repo_fetch", { path: "C:\\Sample\\app" }),
+    );
+    await waitFor(() => expect(branchesFn.mock.calls.length).toBeGreaterThan(calls));
+    fetchFn.mockResolvedValue({
+      state: "failed",
+      title: "Couldn't reach GitHub",
+      action: "Check your connection, then press Fetch again.",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Fetch" }));
+    expect(await screen.findByText("Couldn't reach GitHub")).toBeTruthy();
+    expect(screen.getByText(/press Fetch again/)).toBeTruthy();
   });
 
   it("shows why a repository's branches couldn't be read", async () => {

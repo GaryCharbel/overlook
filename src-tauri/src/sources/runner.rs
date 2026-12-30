@@ -140,6 +140,15 @@ impl SystemRunner {
                     "protocol.ext.allow=never",
                     "-c",
                     "gpg.program=false",
+                    // No repository hooks (fetch would run
+                    // reference-transaction): NUL is a Windows device name,
+                    // so no hooks folder can ever exist there.
+                    "-c",
+                    "core.hooksPath=NUL",
+                    // A fetch never writes the commit graph (its lock could
+                    // be left behind if the fetch is stopped).
+                    "-c",
+                    "fetch.writeCommitGraph=false",
                 ]);
                 c.env("GIT_OPTIONAL_LOCKS", "0")
                     .env("GIT_TERMINAL_PROMPT", "0")

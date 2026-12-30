@@ -16,6 +16,7 @@ use crate::core::pulls::{PullRequest, is_pull_url};
 use crate::core::status::{Head, Upstream};
 use crate::sources::branches::{BranchesReading, Fetched, MergedPrs, read_repo_branches};
 use crate::sources::discovery::scan_folders;
+use crate::sources::fetch::{FETCH_TIMEOUT, FetchOutcome, fetch_repo};
 use crate::sources::github::{GithubReading, read_github_all};
 use crate::sources::runner::Runner;
 use crate::sources::settings::{
@@ -546,6 +547,56 @@ pub async fn repo_branches(
     })
     .await
     .map_err(|e| stopped("Reading the branches", e))?
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum FetchInfo {
+    Done,
+    Failed { title: String, action: String },
+}
+
+/// One fetch at a time.
+static FETCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The Fetch button: updates one repository's GitHub branches
+/// (`git fetch --quiet --prune --no-tags --no-auto-maintenance origin`).
+/// The only command that changes anything, and only remote-tracking refs.
+/// Same folder boundary as the readers.
+#[tauri::command]
+pub async fn repo_fetch(
+    path: String,
+    store: State<'_, SharedSettings>,
+) -> Result<FetchInfo, CommandError> {
+    let store = Arc::clone(&store);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one_at_a_time = FETCH.lock().unwrap_or_else(|e| e.into_inner());
+        // Branch reads aren't held up (a fetch can take minutes, and reads of
+        // other repositories mustn't wait on it). A read of this repository
+        // that lands mid-fetch can see it half-updated; the screen reads it
+        // again as soon as the fetch ends.
+        let folders = store.load()?.folders;
+        let checked = check_paths(&folders, std::slice::from_ref(&path));
+        let Some(Checked::Allowed { real, .. }) = checked.into_iter().next() else {
+            return Ok(FetchInfo::Failed {
+                title: "This folder isn't there any more, or isn't in your folders".into(),
+                action: "Press F5 to refresh the list.".into(),
+            });
+        };
+        // A longer time limit than reads: a fetch stopped mid-way could
+        // leave a ref lock behind.
+        let runner = crate::sources::runner::SystemRunner::default().with_timeout(FETCH_TIMEOUT);
+        Ok(match fetch_repo(&runner, &real) {
+            FetchOutcome::Done => FetchInfo::Done,
+            FetchOutcome::Failed { title, action } => FetchInfo::Failed { title, action },
+        })
+    })
+    .await
+    .map_err(|e| stopped("Fetching", e))?
 }
 
 #[cfg(test)]
