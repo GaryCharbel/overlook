@@ -191,6 +191,110 @@ const SAMPLE_GITHUB_BY_NAME: Record<string, object> = {
   ]),
 };
 
+const SAMPLE_BRANCHES = (() => {
+  const b = (over: Record<string, unknown>) => ({
+    name: "feature/x",
+    place: "both",
+    vsGithub: { kind: "tracking", ahead: 0, behind: 0 },
+    current: false,
+    worktree: null,
+    worktreeMissing: false,
+    merged: { kind: "no" },
+    reachedMain: false,
+    vsWorking: { ahead: 2, behind: 1 },
+    lastCommit: { at: 1766990000, author: "octo-sample", subject: "Work in progress" },
+    ...over,
+  });
+  return {
+    state: "ok",
+    list: {
+      bases: {
+        workingName: "develop",
+        workingRef: "refs/remotes/origin/develop",
+        mainName: "main",
+        mainRef: "refs/remotes/origin/main",
+      },
+      unparsed: 0,
+      githubKnown: true,
+      branches: [
+        b({
+          name: "develop",
+          merged: { kind: "base" },
+          current: true,
+          vsWorking: null,
+          reachedMain: null,
+          lastCommit: { at: 1767000000, author: "octo-sample", subject: "Merge the colour scale" },
+        }),
+        b({
+          name: "feature/colour-scale",
+          vsGithub: { kind: "tracking", ahead: 2, behind: 0 },
+          vsWorking: { ahead: 5, behind: 0 },
+          lastCommit: {
+            at: 1766995000,
+            author: "teammate-one",
+            subject: "Tokens for the new colour scale",
+          },
+        }),
+        b({
+          name: "fix/focus-ring-high-contrast-themes",
+          place: "local",
+          vsGithub: { kind: "notTracking" },
+          worktree: "C:/Users/Sample/Desktop/design-system-focus",
+          vsWorking: { ahead: 3, behind: 4 },
+          lastCommit: {
+            at: 1766980000,
+            author: "octo-sample",
+            subject: "Rework the button focus ring for high contrast themes",
+          },
+        }),
+        b({
+          name: "feat/date-picker-keys",
+          place: "github",
+          vsGithub: null,
+          merged: { kind: "byPullRequest", number: 44 },
+          reachedMain: null,
+          vsWorking: { ahead: 3, behind: 9 },
+          lastCommit: {
+            at: 1766900000,
+            author: "teammate-two",
+            subject: "Date picker keyboard support",
+          },
+        }),
+        b({
+          name: "fix/old-button",
+          place: "local",
+          vsGithub: { kind: "gone" },
+          merged: { kind: "byAncestry" },
+          reachedMain: true,
+          vsWorking: { ahead: 0, behind: 12 },
+          lastCommit: { at: 1766500000, author: "octo-sample", subject: "Fix the old button" },
+        }),
+        b({
+          name: "spike/icons",
+          place: "local",
+          vsGithub: { kind: "notTracking" },
+          worktree: "C:/Users/Sample/Desktop/design-system-icons",
+          worktreeMissing: true,
+          merged: { kind: "pullRequestDiffers", number: 31 },
+          reachedMain: null,
+          vsWorking: { ahead: 1, behind: 20 },
+          lastCommit: { at: 1766400000, author: "octo-sample", subject: "Icon experiments" },
+        }),
+        b({
+          name: "main",
+          merged: { kind: "base" },
+          vsWorking: null,
+          reachedMain: null,
+          lastCommit: { at: 1766300000, author: "octo-sample", subject: "Release 1.4" },
+        }),
+      ],
+    },
+    fetched: { kind: "at", at: 1766990000 },
+    mergedPrs: { state: "read", complete: true },
+    readAt: 1767000000,
+  };
+})();
+
 async function open(
   page: Page,
   reply: Reply,
@@ -199,11 +303,11 @@ async function open(
     text?: string;
     folders?: unknown[];
     repos?: unknown;
-    screen?: "setup" | "repos" | "pulls";
+    screen?: "setup" | "repos" | "pulls" | "branches";
   } = {},
 ) {
   await page.addInitScript(
-    ({ reply, theme, folders, repos, statusByName, githubByName }) => {
+    ({ reply, theme, folders, repos, statusByName, githubByName, branches }) => {
       if (!localStorage.getItem("overlook.theme")) localStorage.setItem("overlook.theme", theme);
       const w = window as unknown as Record<string, unknown>;
       w.__calls = [];
@@ -227,6 +331,7 @@ async function open(
             });
           }
           if (cmd === "pull_open") return Promise.resolve(null);
+          if (cmd === "repo_branches") return Promise.resolve(branches);
           if (cmd !== "tools_status") return Promise.reject(`unexpected command ${cmd}`);
           return reply === "never"
             ? new Promise(() => {})
@@ -244,6 +349,7 @@ async function open(
       repos: opts.repos ?? SAMPLE_REPOS,
       statusByName: SAMPLE_STATUS_BY_NAME,
       githubByName: SAMPLE_GITHUB_BY_NAME,
+      branches: SAMPLE_BRANCHES,
     },
   );
   if (opts.text) {
@@ -264,6 +370,8 @@ async function open(
     await page.getByRole("button", { name: "Setup" }).click();
   } else if (opts.screen === "pulls") {
     await page.getByRole("button", { name: "Pull requests" }).click();
+  } else if (opts.screen === "branches") {
+    await page.getByRole("button", { name: "Branches", exact: true }).click();
   }
 }
 
@@ -469,6 +577,38 @@ test("pulls: a title opens the pull request on GitHub", async ({ page }) => {
   await expect.poll(calls).toContain("pull_open");
 });
 
+test("branches: one line per branch, dark", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "branches" });
+  await expect(page.getByText("Merged (PR #44)")).toBeVisible();
+  await expect(page.getByText("design-system-icons (missing)")).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("branches-dark"));
+});
+
+test("branches: light", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "branches", theme: "light" });
+  await expect(page.getByText("Merged (PR #44)")).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("branches-light"));
+});
+
+test("branches: 200% text still fits", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "branches", text: "200%" });
+  await expect(page.getByText("Merged (PR #44)")).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("branches-text-200"));
+});
+
+test("keyboard: the Branches screen", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "branches" });
+  await expect(page.getByText("Merged (PR #44)")).toBeVisible();
+  const reached = await tabThrough(page, 30);
+  for (const name of ["Refresh", "All", "Not merged", "In a worktree", "Branch", "Updated"]) {
+    expect(reached).toContain(name);
+  }
+  expect(reached.some((n) => n === "Search branches")).toBe(true);
+});
+
 test("folders: empty state", async ({ page }) => {
   await open(page, { ok: ALL_GOOD }, { folders: [] });
   await expect(page.getByText("No folders yet")).toBeVisible();
@@ -529,7 +669,7 @@ test("keyboard: tab reaches every control with a visible focus ring", async ({ p
   await open(page, { ok: ALL_GOOD });
   await expect(page.getByText("Git 2.51.1")).toBeVisible();
   const reached: string[] = [];
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 30; i++) {
     await page.keyboard.press("Tab");
     const info = await page.evaluate(() => {
       const el = document.activeElement as HTMLElement | null;

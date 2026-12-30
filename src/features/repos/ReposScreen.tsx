@@ -18,7 +18,6 @@ import {
   RichText,
   Tooltip,
 } from "../../ui/components";
-import { Hint } from "../../ui/hint";
 import { formatClock, formatWhen } from "../../ui/time";
 
 const KIND_LABEL: Record<Exclude<RepoEntry["kind"], "main">, { label: string; help: string }> = {
@@ -32,7 +31,14 @@ const KIND_LABEL: Record<Exclude<RepoEntry["kind"], "main">, { label: string; he
   },
 };
 
-export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
+export function ReposScreen({
+  onOpenSetup,
+  onOpenBranches,
+}: {
+  onOpenSetup: () => void;
+  /** Opens a repository's branches. */
+  onOpenBranches?: (path: string) => void;
+}) {
   const { data, error, isPending, isFetching, refetch } = useRepos();
   // Announce "looking" only for scans the user started, not background ones.
   const [userScan, setUserScan] = useState(false);
@@ -264,9 +270,18 @@ export function ReposScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
                       <Fragment key={r.path}>
                         <tr>
                           <th scope="row" className="cell-strong">
-                            <Hint tip={r.path}>
-                              <span>{r.name}</span>
-                            </Hint>
+                            <Tooltip content={`${r.path} · Show its branches`}>
+                              <button
+                                type="button"
+                                className="repo-open"
+                                onClick={() => onOpenBranches?.(r.path)}
+                              >
+                                {r.name}
+                                <span className="visually-hidden">
+                                  {sharedNames.has(r.name) ? ` (${r.path})` : ""}: show its branches
+                                </span>
+                              </button>
+                            </Tooltip>
                             {sharedNames.has(r.name) && (
                               <span className="repo-path" aria-hidden>
                                 {r.path}

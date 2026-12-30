@@ -1,0 +1,148 @@
+.br-toolbar {
+  flex-wrap: wrap;
+}
+.br-repo {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.br-repo-label {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+.br-repo select {
+  min-height: 2.25rem;
+  max-width: 16rem;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 700;
+}
+
+/* A row of mutually exclusive choices. */
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.segmented button {
+  min-height: 2rem;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  cursor: pointer;
+}
+.segmented button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+/* Sortable column headers. */
+.sort-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.sort-button:hover {
+  color: var(--text);
+}
+/* The arrow is decoration (aria-sort says the order): empty alt text. */
+th[aria-sort="ascending"] .sort-button::after {
+  content: " ▲" / "";
+}
+th[aria-sort="descending"] .sort-button::after {
+  content: " ▼" / "";
+}
+
+.branch-table {
+  table-layout: fixed;
+}
+/* Headers name the compared branch ("Merged into develop"): wrap, never
+   run into the next column. */
+.branch-table thead th {
+  white-space: normal;
+  overflow-wrap: normal;
+  vertical-align: bottom;
+}
+.br-col-name {
+  width: 24%;
+}
+.br-col-where {
+  width: 13%;
+}
+.br-col-merged {
+  width: 16%;
+}
+.br-col-main {
+  width: 10%;
+}
+.br-col-vs {
+  width: 9%;
+}
+.br-col-commit {
+  width: 17%;
+}
+.br-col-when {
+  width: 11%;
+}
+.branch-table th[scope="row"] {
+  font-weight: 400;
+}
+/* One line per branch: long names and subjects are cut with an ellipsis
+   (the full text is in the row and its tooltip). */
+.br-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+.br-name-text,
+.br-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.br-name svg {
+  flex: none;
+  color: var(--accent);
+}
+.br-here,
+.br-wt {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+.br-wt .mark {
+  white-space: normal;
+}
+.br-subject {
+  display: block;
+  color: var(--text);
+  font-weight: 600;
+}
+.branch-table .cell-muted {
+  white-space: nowrap;
+}
