@@ -84,7 +84,7 @@
 }
 .repo-sub .repo-open {
   display: inline-block;
-  max-width: 8rem;
+  max-width: calc(100% - 1.5em);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

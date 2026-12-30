@@ -105,13 +105,15 @@ pub fn worktree_main(contents: &str, own_dir: &str) -> Option<String> {
         format!("{own_dir}/{target}")
     };
     // Lexical normalisation: `.` and `..` segments, any slash style.
+    let unc = joined.starts_with("//") || joined.starts_with(r"\\");
     let mut parts: Vec<&str> = Vec::new();
     for seg in joined.split(['/', '\\']) {
         match seg {
             "" | "." => {}
             ".." => {
-                // Never climb above the drive or root.
-                if parts.len() > 1 {
+                // Never climb above the drive, root, or a share's
+                // `server/share`.
+                if parts.len() > if unc { 2 } else { 1 } {
                     parts.pop();
                 } else {
                     return None;
@@ -126,7 +128,11 @@ pub fn worktree_main(contents: &str, own_dir: &str) -> Option<String> {
         return None;
     }
     let main = parts[..n - 3].join("/");
-    let main = if joined.starts_with(['/', '\\']) {
+    // A network share (`//server/share/...`) keeps both slashes; a rooted
+    // path one.
+    let main = if unc {
+        format!("//{main}")
+    } else if joined.starts_with(['/', '\\']) {
         format!("/{main}")
     } else {
         main
@@ -169,6 +175,23 @@ mod tests {
             None
         );
         assert_eq!(worktree_main("", here), None);
+        // Review note on PR #46: network shares keep their leading slashes,
+        // and `..` never climbs past `server/share`.
+        assert_eq!(
+            worktree_main(
+                "gitdir: //server/share/app/.git/worktrees/x",
+                "//server/share/app-x"
+            ),
+            Some("//server/share/app".into())
+        );
+        assert_eq!(
+            worktree_main(r"gitdir: ..\app\.git\worktrees\x", r"\\server\share\app-x"),
+            Some("//server/share/app".into())
+        );
+        assert_eq!(
+            worktree_main("gitdir: ../../../.git/worktrees/x", "//server/share/a"),
+            None
+        );
     }
 
     #[test]

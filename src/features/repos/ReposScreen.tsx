@@ -86,7 +86,15 @@ export function ReposScreen({
     [status.data],
   );
 
-  const renderRow = (r: RepoEntry, sub: boolean): React.ReactNode => {
+  // `owner`: for a worktree's own line, its repository's name, dropped from
+  // the front of the worktree's name so two worktrees don't read the same.
+  const renderRow = (r: RepoEntry, sub: boolean, owner?: string): React.ReactNode => {
+    const shownName =
+      owner &&
+      r.name.toLowerCase().startsWith(`${owner.toLowerCase()}-`) &&
+      r.name.length > owner.length + 1
+        ? r.name.slice(owner.length + 1)
+        : r.name;
     const reading =
       readings.get(r.path) ??
       (status.error
@@ -130,8 +138,9 @@ export function ReposScreen({
             )}
             <Tooltip content={`${r.path} · Show its branches`}>
               <button type="button" className="repo-open" onClick={() => onOpenBranches?.(r.path)}>
-                {r.name}
+                {shownName}
                 <span className="visually-hidden">
+                  {shownName !== r.name ? ` (worktree ${r.name})` : ""}
                   {sharedNames.has(r.name) ? ` (${r.path})` : ""}: show its branches
                 </span>
               </button>
@@ -186,7 +195,7 @@ export function ReposScreen({
             </td>
           </tr>
         )}
-        {below.map((w) => renderRow(w, true))}
+        {below.map((w) => renderRow(w, true, r.name))}
       </Fragment>
     );
   };
