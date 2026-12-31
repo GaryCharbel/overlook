@@ -36,7 +36,7 @@ A small Windows dashboard for the state of your Git repositories at a glance. It
 | ✅ | **Pull requests** | Every open pull request, grouped as blocked, not sure yet, ready to merge and drafts, with in plain words what is in the way (failing checks, conflicts, reviews, behind its base). Search, a Mine filter, and a click opens it on GitHub |
 | ✅ | **Setup** | Whether Git and the GitHub CLI are installed and signed in, with exactly what to do when something is missing, and the folders Overlook looks in |
 | ✅ | **Branches** | One line per branch: **this PC**, **GitHub** or **both**; merged into your working branch (squash merges too, through their pull request); reached main; ahead of and behind your working branch; last commit; open in another worktree. Search, filters, sorting, and a **Fetch** button |
-| ✅ | **Commit graph** | Every branch and its GitHub copy in coloured lanes, newest 300 commits first with **Show more**, one line per commit with branch, GitHub and tag labels. **Show in graph** on a branch jumps to it |
+| ✅ | **Commit graph** | Every branch and its GitHub copy in coloured lanes (branches from other remotes are drawn without labels), the newest 300 commits first with **Show more** up to 3000, one line per commit with branch, GitHub and tag labels. **Show in graph** on a branch jumps to it |
 
 ## Install
 
