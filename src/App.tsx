@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Shell, type Route } from "./app/Shell";
 import { BranchesScreen } from "./features/branches/BranchesScreen";
+import { GraphScreen } from "./features/graph/GraphScreen";
 import { PullsScreen } from "./features/pulls/PullsScreen";
 import { ReposScreen } from "./features/repos/ReposScreen";
 import { SetupScreen } from "./features/setup/SetupScreen";
@@ -42,6 +43,9 @@ export default function App({
     }
   };
 
+  // A branch to find on the Graph screen ("Show in graph" on Branches).
+  const [graphFocus, setGraphFocus] = useState<string | null>(null);
+
   // After switching screens (not on first load), move focus to the new
   // screen's title: the button that switched may no longer exist. Compared
   // with the previous route, so StrictMode's double effects don't trigger it.
@@ -70,6 +74,20 @@ export default function App({
               repoPath={branchesRepo}
               onPickRepo={pickBranchesRepo}
               onOpenSetup={() => setRoute("setup")}
+              onShowInGraph={(branch) => {
+                setGraphFocus(branch);
+                setRoute("graph");
+              }}
+            />
+          ) : route === "graph" ? (
+            <GraphScreen
+              repoPath={branchesRepo}
+              onPickRepo={(path) => {
+                setGraphFocus(null);
+                pickBranchesRepo(path);
+              }}
+              onOpenSetup={() => setRoute("setup")}
+              focusBranch={graphFocus}
             />
           ) : (
             <SetupScreen />

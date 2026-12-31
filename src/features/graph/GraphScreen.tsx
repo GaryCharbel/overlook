@@ -1,0 +1,423 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { FolderSearch, GitGraph, RefreshCw, Settings2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CoreError } from "../../api/core";
+import { GRAPH_PAGE, useRepoGraph, type GraphCommit, type GraphInfo } from "../../api/graph";
+import { useRepos } from "../../api/repos";
+import {
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  LoadingRows,
+  Mark,
+  PageHeader,
+} from "../../ui/components";
+import { plural } from "../../ui/hint";
+import { formatClock, formatDay, formatWhen } from "../../ui/time";
+import { foldWorktrees } from "../repos/fold";
+import { incomingLines, LANE, laneX, lanesShown, refView, ROW, rowOfBranch } from "./lanes";
+
+export function GraphScreen({
+  repoPath,
+  onPickRepo,
+  onOpenSetup,
+  focusBranch,
+}: {
+  /** The repository on screen (shared with Branches, remembered). */
+  repoPath: string | null;
+  onPickRepo: (path: string) => void;
+  onOpenSetup: () => void;
+  /** A branch to find and highlight (from Branches' "Show in graph"). */
+  focusBranch: string | null;
+}) {
+  const repos = useRepos();
+  const client = useQueryClient();
+  const folded = useMemo(() => foldWorktrees(repos.data?.repos ?? []), [repos.data]);
+  const list = folded.shown;
+  const ownerOf = (p: string | null) =>
+    [...folded.worktreesOf].find(([, wts]) => wts.some((w) => w.path === p))?.[0];
+  const path = list.some((r) => r.path === repoPath)
+    ? repoPath
+    : (ownerOf(repoPath) ?? list[0]?.path ?? null);
+  // Same as Branches: read a newly picked repository after a short pause.
+  const [readPath, setReadPath] = useState(path);
+  useEffect(() => {
+    if (path === readPath) return;
+    const t = setTimeout(() => setReadPath(path), readPath === null ? 0 : 300);
+    return () => clearTimeout(t);
+  }, [path, readPath]);
+  const [limit, setLimit] = useState(GRAPH_PAGE);
+  // A different repository starts from the first page again.
+  const [limitFor, setLimitFor] = useState(readPath);
+  if (limitFor !== readPath) {
+    setLimitFor(readPath);
+    setLimit(GRAPH_PAGE);
+  }
+  const graph = useRepoGraph(readPath, limit);
+  const data: Extract<GraphInfo, { state: "ok" }> | undefined =
+    graph.data?.state === "ok" && readPath === path ? graph.data : undefined;
+  const commits = useMemo(() => data?.graph.commits ?? [], [data]);
+  const incoming = useMemo(() => incomingLines(commits), [commits]);
+  const lanes = lanesShown(data?.graph.width ?? 1);
+  const gutterUnits = lanes.drawn * LANE + 6;
+
+  const refresh = () => {
+    if (!readPath || readPath !== path || graph.isFetching) return;
+    void client.invalidateQueries({ queryKey: ["graph", readPath] }, { cancelRefetch: false });
+  };
+
+  // Find, show and focus the branch asked for from Branches.
+  const focusRow = focusBranch ? rowOfBranch(commits, focusBranch) : -1;
+  const focused = useRef<string | null>(null);
+  useEffect(() => {
+    if (focusRow < 0 || !focusBranch) return;
+    const key = `${readPath}:${focusBranch}`;
+    if (focused.current === key) return;
+    focused.current = key;
+    const row = document.querySelector<HTMLElement>(`[data-row="${focusRow}"]`);
+    row?.scrollIntoView?.({ block: "center" });
+    row?.focus();
+  }, [focusRow, focusBranch, readPath]);
+
+  let body;
+  if (repos.isPending) {
+    body = (
+      <Card>
+        <LoadingRows rows={4} label="Looking for repositories in your folders" />
+      </Card>
+    );
+  } else if (repos.error) {
+    body = (
+      <Card>
+        <ErrorState
+          title={repos.error.message}
+          action={
+            repos.error instanceof CoreError
+              ? repos.error.action
+              : "Try again. If it keeps failing, restart Overlook."
+          }
+          onRetry={() => void repos.refetch()}
+        />
+      </Card>
+    );
+  } else if (list.length === 0) {
+    body = (
+      <Card>
+        <EmptyState
+          icon={FolderSearch}
+          title={
+            repos.data.folders === 0
+              ? "Choose where your repositories are"
+              : "No repositories found in your folders"
+          }
+          action={
+            <Button icon={Settings2} onClick={onOpenSetup}>
+              {repos.data.folders === 0 ? "Add a folder in Setup" : "Check your folders in Setup"}
+            </Button>
+          }
+        />
+      </Card>
+    );
+  } else if (graph.error) {
+    body = (
+      <Card>
+        <ErrorState
+          title={graph.error.message}
+          action={
+            graph.error instanceof CoreError
+              ? graph.error.action
+              : "Press Refresh. If it keeps failing, restart Overlook."
+          }
+          onRetry={refresh}
+          retryLabel="Refresh"
+        />
+      </Card>
+    );
+  } else if (graph.data?.state === "failed" && readPath === path) {
+    body = (
+      <Card>
+        <ErrorState
+          title={graph.data.title}
+          action={graph.data.action}
+          onRetry={refresh}
+          retryLabel="Refresh"
+        />
+      </Card>
+    );
+  } else if (!data) {
+    body = (
+      <Card>
+        <LoadingRows rows={8} label="Reading the history" />
+      </Card>
+    );
+  } else if (commits.length === 0) {
+    body = (
+      <Card>
+        <EmptyState icon={GitGraph} title="No commits" />
+      </Card>
+    );
+  } else {
+    body = (
+      <>
+        {data.graph.unparsed > 0 && (
+          <div className="notice notice-warning" role="alert">
+            <p className="row-note-line">
+              <Mark
+                status="warning"
+                label={`${plural(data.graph.unparsed, "line")} from Git couldn't be read, so some commits may be missing`}
+              />{" "}
+              Run <code>git log --all</code> in this folder to see them.
+            </p>
+          </div>
+        )}
+        {focusBranch && focusRow < 0 && (
+          <div className="notice notice-warning" role="status">
+            <p className="row-note-line">
+              <Mark
+                status="unknown"
+                label={`${focusBranch} isn't in the newest ${plural(commits.length, "commit")}`}
+              />
+              {data.graph.more && (
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => setLimit((l) => l + GRAPH_PAGE)}
+                >
+                  Show more
+                </button>
+              )}
+            </p>
+          </div>
+        )}
+        <div className="card table-card graph-card">
+          <table className="graph-table">
+            <colgroup>
+              {/* The lanes' width, plus room for a "+N" marker. */}
+              <col style={{ width: `${gutterUnits / 16 + (lanes.hidden ? 1.6 : 0.5)}rem` }} />
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">
+                  <span className="visually-hidden">Lines</span>
+                </th>
+                <th scope="col">Commit</th>
+                <th scope="col" className="gr-col-author">
+                  Author
+                </th>
+                <th scope="col" className="gr-col-when">
+                  When
+                </th>
+                <th scope="col" className="gr-col-oid">
+                  Commit id
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {commits.map((c, i) => (
+                <CommitRow
+                  key={c.oid}
+                  c={c}
+                  index={i}
+                  incoming={incoming[i] ?? []}
+                  gutterUnits={gutterUnits}
+                  drawn={lanes.drawn}
+                  hidden={i === 0 ? lanes.hidden : 0}
+                  highlight={i === focusRow}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {data.graph.more && (
+          <div className="graph-more">
+            <Button
+              variant="secondary"
+              busy={graph.isFetching}
+              aria-disabled={graph.isFetching}
+              onClick={() => !graph.isFetching && setLimit((l) => l + GRAPH_PAGE)}
+            >
+              {graph.isFetching ? "Reading…" : `Show ${GRAPH_PAGE} more`}
+            </Button>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader
+        title="Graph"
+        info="The newest commits of one repository across all its branches, on this PC and their GitHub copies, as coloured lines: where work forked and merged. Branch names sit on the commits they point at. It only reads."
+        meta={
+          data && (
+            <>
+              <span>
+                <strong>{commits.length}</strong> {commits.length === 1 ? "commit" : "commits"},
+                newest first
+              </span>
+              <span className="checked-at">Read {formatClock(data.readAt)}</span>
+            </>
+          )
+        }
+        actions={
+          <Button
+            icon={RefreshCw}
+            busy={graph.isFetching}
+            aria-disabled={graph.isFetching}
+            onClick={refresh}
+          >
+            {graph.isFetching ? "Reading…" : "Refresh"}
+          </Button>
+        }
+      />
+      {list.length > 0 && (
+        <div className="pr-toolbar br-toolbar">
+          <label className="br-repo">
+            <span className="br-repo-label">Repository</span>
+            <select value={path ?? ""} onChange={(e) => onPickRepo(e.target.value)}>
+              {list.map((r) => (
+                <option key={r.path} value={r.path} title={r.path}>
+                  {r.name}
+                  {r.kind === "worktree" ? " (worktree)" : ""}
+                  {list.filter((o) => o.name === r.name).length > 1 ? ` · ${r.folder}` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+      <p className="visually-hidden" role="status" aria-live="polite">
+        {data && !graph.isFetching ? plural(commits.length, "commit") : ""}
+      </p>
+      {body}
+    </>
+  );
+}
+
+const lane = (color: number) => `var(--lane-${((color % 8) + 8) % 8})`;
+
+function CommitRow({
+  c,
+  index,
+  incoming,
+  gutterUnits,
+  drawn,
+  hidden,
+  highlight,
+}: {
+  c: GraphCommit;
+  index: number;
+  incoming: { to: number; color: number }[];
+  gutterUnits: number;
+  drawn: number;
+  hidden: number;
+  highlight: boolean;
+}) {
+  const mid = ROW / 2;
+  const visible = (col: number) => col < drawn;
+  const x = laneX;
+  const headRef = c.refs.find((r) => r.kind === "head");
+  return (
+    <tr
+      data-row={index}
+      tabIndex={highlight ? -1 : undefined}
+      className={highlight ? "graph-highlight" : undefined}
+    >
+      <td className="graph-gutter">
+        <svg
+          viewBox={`0 0 ${gutterUnits} ${ROW}`}
+          style={{ width: `${gutterUnits / 16}rem`, height: `${ROW / 16}rem` }}
+          aria-hidden
+          focusable="false"
+        >
+          {incoming
+            .filter((l) => visible(l.to))
+            .map((l, k) => (
+              <line
+                key={`in${k}`}
+                x1={x(l.to)}
+                y1={0}
+                x2={x(l.to)}
+                y2={mid}
+                stroke={lane(l.color)}
+                strokeWidth={2}
+              />
+            ))}
+          {c.lines
+            .filter((l) => visible(l.from) && visible(l.to))
+            .map((l, k) =>
+              l.from === l.to ? (
+                <line
+                  key={`out${k}`}
+                  x1={x(l.from)}
+                  y1={mid}
+                  x2={x(l.to)}
+                  y2={ROW}
+                  stroke={lane(l.color)}
+                  strokeWidth={2}
+                />
+              ) : (
+                <path
+                  key={`out${k}`}
+                  d={`M ${x(l.from)} ${mid} C ${x(l.from)} ${ROW}, ${x(l.to)} ${mid}, ${x(l.to)} ${ROW}`}
+                  fill="none"
+                  stroke={lane(l.color)}
+                  strokeWidth={2}
+                />
+              ),
+            )}
+          {visible(c.lane) && (
+            <circle
+              cx={x(c.lane)}
+              cy={mid}
+              r={c.merge ? 4.5 : 4}
+              fill={c.merge ? "var(--surface)" : lane(c.color)}
+              stroke={lane(c.color)}
+              strokeWidth={c.merge ? 2.5 : 1.5}
+            />
+          )}
+        </svg>
+        {hidden > 0 && (
+          <span className="graph-more-lanes" title={`${hidden} more lanes not drawn`}>
+            +{hidden}
+          </span>
+        )}
+      </td>
+      <th scope="row" className="graph-commit">
+        <span className="graph-line">
+          {headRef && (
+            <span className="graph-ref graph-ref-head" title="Checked out here">
+              {headRef.name}
+              <span className="visually-hidden"> (checked out)</span>
+            </span>
+          )}
+          {c.refs
+            .filter((r) => r.kind !== "head")
+            .map((r) => {
+              const v = refView(r);
+              return (
+                <span key={`${r.kind}:${r.name}`} className={`graph-ref graph-ref-${r.kind}`}>
+                  {r.kind === "tag" ? `tag ${v.text}` : v.text}
+                </span>
+              );
+            })}
+          <span className="graph-subject" title={c.subject}>
+            {c.subject || "(no message)"}
+          </span>
+          {c.merge && <span className="visually-hidden"> (merge)</span>}
+        </span>
+      </th>
+      <td className="gr-col-author graph-muted">{c.author}</td>
+      <td className="gr-col-when graph-muted">
+        {c.at !== null ? (
+          <span title={formatWhen(c.at)}>{formatDay(c.at)}</span>
+        ) : (
+          <Mark status="unknown" label="Unknown" />
+        )}
+      </td>
+      <td className="gr-col-oid graph-oid">{c.oid.slice(0, 7)}</td>
+    </tr>
+  );
+}

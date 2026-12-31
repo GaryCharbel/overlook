@@ -1,5 +1,13 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CloudDownload, FolderSearch, GitBranch, RefreshCw, Search, Settings2 } from "lucide-react";
+import {
+  CloudDownload,
+  FolderSearch,
+  GitBranch,
+  GitGraph,
+  RefreshCw,
+  Search,
+  Settings2,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
   branchesKey,
@@ -55,11 +63,14 @@ export function BranchesScreen({
   repoPath,
   onPickRepo,
   onOpenSetup,
+  onShowInGraph,
 }: {
   /** The repository on screen (remembered by the app). */
   repoPath: string | null;
   onPickRepo: (path: string) => void;
   onOpenSetup: () => void;
+  /** Opens the Graph screen at this branch. */
+  onShowInGraph?: (branch: string) => void;
 }) {
   const repos = useRepos();
   const client = useQueryClient();
@@ -296,7 +307,13 @@ export function BranchesScreen({
               </thead>
               <tbody>
                 {shown.map((b) => (
-                  <BranchRow key={b.name} b={b} data={data} twoBases={twoBases} />
+                  <BranchRow
+                    key={b.name}
+                    b={b}
+                    data={data}
+                    twoBases={twoBases}
+                    onShowInGraph={onShowInGraph}
+                  />
                 ))}
               </tbody>
             </table>
@@ -481,10 +498,12 @@ function BranchRow({
   b,
   data,
   twoBases,
+  onShowInGraph,
 }: {
   b: Branch;
   data: Extract<BranchesInfo, { state: "ok" }>;
   twoBases: boolean;
+  onShowInGraph?: (branch: string) => void;
 }) {
   const bases = data.list.bases;
   const place = placeLabel(b, data.list.githubKnown);
@@ -499,6 +518,18 @@ function BranchRow({
         <span className="br-name" title={b.name}>
           <GitBranch aria-hidden size="0.95em" />
           <span className="br-name-text">{b.name}</span>
+          {onShowInGraph && (
+            <Tooltip content="Show in graph">
+              <button
+                type="button"
+                className="icon-button br-graph"
+                aria-label={`Show ${b.name} in the graph`}
+                onClick={() => onShowInGraph(b.name)}
+              >
+                <GitGraph aria-hidden size="0.95em" />
+              </button>
+            </Tooltip>
+          )}
         </span>
         {b.current && <span className="br-here">checked out here</span>}
         {wt && (

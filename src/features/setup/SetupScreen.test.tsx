@@ -12,6 +12,7 @@ const repos = vi.fn();
 const statuses = vi.fn();
 const githubFn = vi.fn();
 const branchesFn = vi.fn();
+const graphFn = vi.fn();
 const fetchFn = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: unknown) =>
@@ -25,12 +26,14 @@ vi.mock("@tauri-apps/api/core", () => ({
             ? githubFn(cmd, args)
             : cmd === "repo_branches"
               ? branchesFn(cmd, args)
-              : cmd === "repo_fetch"
-                ? fetchFn(cmd, args)
-                : invoke(cmd, args),
+              : cmd === "repo_graph"
+                ? graphFn(cmd, args)
+                : cmd === "repo_fetch"
+                  ? fetchFn(cmd, args)
+                  : invoke(cmd, args),
 }));
 
-function renderApp(initialRoute: "setup" | "repos" | "pulls" | "branches" = "setup") {
+function renderApp(initialRoute: "setup" | "repos" | "pulls" | "branches" | "graph" = "setup") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<App client={client} initialRoute={initialRoute} />);
 }
@@ -54,6 +57,7 @@ beforeEach(() => {
   folders.mockResolvedValue([]);
   githubFn.mockReset();
   branchesFn.mockReset();
+  graphFn.mockReset();
   fetchFn.mockReset();
   githubFn.mockResolvedValue({ repos: [], fetchedAt: 1 });
   statuses.mockReset();
@@ -896,7 +900,7 @@ describe("Pull requests screen", () => {
 
   it("is reached with Ctrl+2 and its title takes focus", async () => {
     await showPulls([{ path: "C:\\Sample\\app", github: ok(appPulls) }]);
-    fireEvent.keyDown(window, { key: "4", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "5", ctrlKey: true });
     await screen.findByRole("heading", { name: "Setup", level: 1 });
     fireEvent.keyDown(window, { key: "2", ctrlKey: true });
     const title = await screen.findByRole("heading", { name: "Pull requests", level: 1 });
@@ -1130,5 +1134,182 @@ describe("Branches screen", () => {
     });
     expect(await screen.findByText(/needs Git 2.41 or newer/)).toBeTruthy();
     expect(screen.getByText("winget upgrade Git.Git")).toBeTruthy();
+  });
+});
+
+describe("Graph screen", () => {
+  const twoRepos = {
+    repos: [
+      { path: "C:\\Sample\\app", name: "app", kind: "main", folder: "C:\\Sample" },
+      { path: "C:\\Sample\\site", name: "site", kind: "main", folder: "C:\\Sample" },
+    ],
+    problems: [],
+    truncated: [],
+    folders: 1,
+    scannedAt: 1767000000,
+  };
+  const c = (n: number, over: object = {}) => ({
+    oid: `c0ffee${n}`.padEnd(40, "0"),
+    parents: [`c0ffee${n + 1}`.padEnd(40, "0")],
+    author: "Octo Cat",
+    at: 1767000000 - n * 3600,
+    subject: `Commit ${n}`,
+    refs: [],
+    lane: 0,
+    color: 0,
+    lines: [{ from: 0, to: 0, color: 0 }],
+    merge: false,
+    ...over,
+  });
+  const reading = (more = true) => ({
+    state: "ok",
+    graph: {
+      commits: [
+        c(1, {
+          refs: [
+            { name: "HEAD", kind: "head" },
+            { name: "develop", kind: "local" },
+          ],
+          merge: true,
+          subject: "Merge feature/search",
+        }),
+        c(2, { refs: [{ name: "origin/feature/search", kind: "github" }], lane: 1 }),
+        c(3, { refs: [{ name: "v1.0", kind: "tag" }] }),
+      ],
+      width: 2,
+      more,
+      unparsed: 0,
+    },
+    readAt: 1767003600,
+  });
+  const showGraph = async (reply: object) => {
+    repos.mockResolvedValue(twoRepos);
+    graphFn.mockResolvedValue(reply);
+    renderApp("graph");
+    await screen.findByRole("heading", { name: "Graph", level: 1 });
+  };
+
+  it("lists commits with their branch labels", async () => {
+    await showGraph(reading());
+    expect(await screen.findByText("Merge feature/search")).toBeTruthy();
+    expect(graphFn).toHaveBeenCalledWith("repo_graph", { path: "C:\\Sample\\app", limit: 300 });
+    expect(screen.getByTitle("Checked out here").textContent).toMatch(/HEAD/);
+    expect(screen.getByText("develop")).toBeTruthy();
+    expect(screen.getByText("origin/feature/search")).toBeTruthy();
+    expect(screen.getByText("tag v1.0")).toBeTruthy();
+    expect(screen.getByText("c0ffee1")).toBeTruthy();
+    expect(document.querySelector(".page-meta")?.textContent).toMatch(/3 commits, newest first/);
+  });
+
+  it("shows 300 more on request, keeping the list meanwhile", async () => {
+    await showGraph(reading());
+    await screen.findByText("Merge feature/search");
+    fireEvent.click(screen.getByRole("button", { name: "Show 300 more" }));
+    await waitFor(() =>
+      expect(graphFn).toHaveBeenCalledWith("repo_graph", { path: "C:\\Sample\\app", limit: 600 }),
+    );
+    expect(screen.getByText("Merge feature/search")).toBeTruthy();
+  });
+
+  it("says why the history couldn't be read", async () => {
+    await showGraph({
+      state: "failed",
+      title: "Git couldn't read the history",
+      action: "Run `git log` in this folder to see what's wrong, then press F5.",
+    });
+    expect(await screen.findByText("Git couldn't read the history")).toBeTruthy();
+    expect(screen.getByText("git log")).toBeTruthy();
+  });
+
+  it("is reached with Ctrl+4", async () => {
+    await showGraph(reading());
+    fireEvent.keyDown(window, { key: "5", ctrlKey: true });
+    await screen.findByRole("heading", { name: "Setup", level: 1 });
+    fireEvent.keyDown(window, { key: "4", ctrlKey: true });
+    expect(await screen.findByRole("heading", { name: "Graph", level: 1 })).toBeTruthy();
+  });
+
+  it("'Show in graph' on Branches opens the graph at that branch", async () => {
+    repos.mockResolvedValue(twoRepos);
+    graphFn.mockResolvedValue(reading());
+    branchesFn.mockResolvedValue({
+      state: "ok",
+      list: {
+        bases: {
+          workingName: "develop",
+          workingRef: "refs/remotes/origin/develop",
+          mainName: "main",
+          mainRef: "refs/remotes/origin/main",
+        },
+        unparsed: 0,
+        githubKnown: true,
+        branches: [
+          {
+            name: "feature/search",
+            place: "github",
+            vsGithub: null,
+            current: false,
+            worktree: null,
+            worktreeMissing: false,
+            merged: { kind: "no" },
+            reachedMain: false,
+            vsWorking: { ahead: 1, behind: 0 },
+            lastCommit: { at: 1767000000, author: "Octo Cat", subject: "Search" },
+          },
+        ],
+      },
+      fetched: { kind: "at", at: 1767000000 },
+      mergedPrs: { state: "read", complete: true },
+      readAt: 1767003600,
+    });
+    renderApp("branches");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show feature/search in the graph" }),
+    );
+    expect(await screen.findByRole("heading", { name: "Graph", level: 1 })).toBeTruthy();
+    await waitFor(() =>
+      expect(document.querySelector(".graph-highlight")?.textContent).toContain(
+        "origin/feature/search",
+      ),
+    );
+  });
+
+  it("says when the branch isn't in the loaded commits", async () => {
+    repos.mockResolvedValue(twoRepos);
+    graphFn.mockResolvedValue(reading());
+    branchesFn.mockResolvedValue({
+      state: "ok",
+      list: {
+        bases: {
+          workingName: "main",
+          workingRef: "refs/heads/main",
+          mainName: "main",
+          mainRef: "refs/heads/main",
+        },
+        unparsed: 0,
+        githubKnown: true,
+        branches: [
+          {
+            name: "old/far-away",
+            place: "local",
+            vsGithub: { kind: "notTracking" },
+            current: false,
+            worktree: null,
+            worktreeMissing: false,
+            merged: { kind: "no" },
+            reachedMain: null,
+            vsWorking: { ahead: 1, behind: 90 },
+            lastCommit: { at: 1700000000, author: "Octo Cat", subject: "Old" },
+          },
+        ],
+      },
+      fetched: { kind: "never" },
+      mergedPrs: { state: "notGithub" },
+      readAt: 1767003600,
+    });
+    renderApp("branches");
+    fireEvent.click(await screen.findByRole("button", { name: "Show old/far-away in the graph" }));
+    expect(await screen.findByText(/old\/far-away isn't in the newest 3 commits/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
   });
 });
