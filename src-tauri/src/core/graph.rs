@@ -11,8 +11,15 @@
 //! column `from`) to the next row's centre (at column `to`): lanes passing
 //! through, a lane ending in the next commit, and the branch-off of a merge's
 //! other parents. A lane whose parent is older than the window (history cut
-//! at `--max-count`) keeps going; on the last row its segment has `from ==
-//! to`, meaning "continues below the bottom edge".
+//! at `--max-count`) keeps going. Every segment on the last row has `from ==
+//! to`, meaning "continues below the bottom edge" (lanes that would join
+//! there, at a parent below the window, simply continue).
+//!
+//! Width is not capped here: it is the number of lanes alive at once, and
+//! the screen caps what it draws (with a "+N" marker). A line Git printed
+//! that couldn't be read is counted in `unparsed`; a lane waiting for that
+//! commit runs on to the bottom, so the screen says the graph may be
+//! incomplete whenever `unparsed` isn't zero.
 
 use std::collections::HashMap;
 
@@ -29,16 +36,32 @@ pub const PALETTE: u8 = 8;
 /// What the reader runs after `git`: every local and remote-tracking branch,
 /// topologically ordered, decorations as full ref names, newest `limit`
 /// commits. ("Show more" asks again with a larger limit.)
-pub fn log_args(limit: usize) -> Vec<String> {
-    vec![
+///
+/// `include_head`: also draw what HEAD reaches, so commits made on a
+/// detached HEAD (or mid-rebase) aren't missing. Pass it only when HEAD
+/// resolves to a commit (`git log HEAD` fails in a repository with no
+/// commits yet).
+///
+/// The labels are pinned with `--decorate-refs`, so a repository's own
+/// `log.excludeDecoration` can't hide its GitHub branches or tags.
+pub fn log_args(limit: usize, include_head: bool) -> Vec<String> {
+    let mut args: Vec<String> = vec![
         "log".into(),
         "--branches".into(),
         "--remotes".into(),
         "--topo-order".into(),
         "--decorate=full".into(),
+        "--decorate-refs=refs/heads/".into(),
+        "--decorate-refs=refs/remotes/origin/".into(),
+        "--decorate-refs=refs/tags/".into(),
+        "--decorate-refs=HEAD".into(),
         format!("--format={LOG_FORMAT}"),
         format!("--max-count={limit}"),
-    ]
+    ];
+    if include_head {
+        args.push("HEAD".into());
+    }
+    args
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -326,7 +349,14 @@ pub fn layout(commits: &[LogCommit]) -> (Vec<RowLayout>, usize) {
                     let from = if s.born_at == Some(i) { step.lane } else { k };
                     Some(Line {
                         from,
-                        to: arrive(k, &s.oid),
+                        // The last row's lines all continue straight down
+                        // past the bottom edge (from == to); a merge there
+                        // still shows as a merge dot.
+                        to: if next.is_some() {
+                            arrive(k, &s.oid)
+                        } else {
+                            from
+                        },
                         color: s.color,
                     })
                 })
@@ -335,7 +365,10 @@ pub fn layout(commits: &[LogCommit]) -> (Vec<RowLayout>, usize) {
                 let oid = step.after[m].as_ref().map_or("", |s| s.oid.as_str());
                 lines.push(Line {
                     from,
-                    to: arrive(m, oid),
+                    // On the last row there's no dot to join at: the lane
+                    // continues straight down past the bottom edge (both
+                    // lanes reach the same parent, below the window).
+                    to: if next.is_some() { arrive(m, oid) } else { from },
                     color,
                 });
             }
@@ -389,7 +422,8 @@ pub struct Graph {
 pub fn build_graph(stdout: &str, limit: usize) -> Result<Graph, String> {
     let parsed = parse_log(stdout)?;
     let (rows, width) = layout(&parsed.commits);
-    let more = parsed.commits.len() >= limit && limit > 0;
+    // Lines that couldn't be read still filled the window.
+    let more = limit > 0 && parsed.commits.len() + parsed.unparsed as usize >= limit;
     let commits = parsed
         .commits
         .into_iter()
@@ -449,9 +483,12 @@ mod tests {
     #[test]
     fn policy_accepts_the_log_arguments() {
         for limit in [300, 600, 1] {
-            let args = log_args(limit);
-            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-            assert!(policy::check(Tool::Git, &refs).is_ok(), "{refs:?}");
+            for head in [false, true] {
+                let args = log_args(limit, head);
+                let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                assert!(policy::check(Tool::Git, &refs).is_ok(), "{refs:?}");
+                assert_eq!(args.last().map(String::as_str) == Some("HEAD"), head);
+            }
         }
     }
 
@@ -693,5 +730,214 @@ mod tests {
         assert_eq!(first["merge"], false);
         assert_eq!(v["commits"][1]["refs"][0]["kind"], "tag");
         assert_eq!(by_oid(&graph.commits).get(b.as_str()), Some(&1));
+    }
+
+    /// A commit with any id (layout doesn't read hashes).
+    fn n(id: &str, parents: &[&str]) -> LogCommit {
+        LogCommit {
+            oid: id.into(),
+            parents: parents.iter().map(|p| p.to_string()).collect(),
+            author: String::new(),
+            at: None,
+            subject: String::new(),
+            refs: vec![],
+        }
+    }
+
+    /// The drawing invariants every layout must keep (review of PR #57).
+    fn check_invariants(commits: &[LogCommit]) {
+        let (rows, width) = layout(commits);
+        assert_eq!(rows.len(), commits.len());
+        let in_window: HashMap<&str, usize> = commits
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.oid.as_str(), i))
+            .collect();
+        for (i, row) in rows.iter().enumerate() {
+            assert!(row.lane < width.max(1), "row {i}: lane inside the width");
+            let mut parents: Vec<&str> = commits[i].parents.iter().map(String::as_str).collect();
+            parents.dedup();
+            // Lines leaving this commit's dot: one per parent (in the window
+            // or continuing below it).
+            let leaving = row.lines.iter().filter(|l| l.from == row.lane).count();
+            assert_eq!(leaving, parents.len(), "row {i}: one line per parent");
+            match rows.get(i + 1) {
+                Some(next) => {
+                    // Every line ends at the next dot or continues from there.
+                    for l in &row.lines {
+                        assert!(
+                            l.to == next.lane || next.lines.iter().any(|m| m.from == l.to),
+                            "row {i}: line {l:?} ends nowhere"
+                        );
+                    }
+                    let has_child_above = commits[..=i]
+                        .iter()
+                        .any(|c| c.parents.iter().any(|p| *p == commits[i + 1].oid));
+                    let incoming = row.lines.iter().any(|l| l.to == next.lane);
+                    assert_eq!(
+                        incoming,
+                        has_child_above,
+                        "row {}: incoming line iff it has a child above",
+                        i + 1
+                    );
+                }
+                None => {
+                    // The last row: lanes only continue straight down.
+                    assert!(
+                        row.lines.iter().all(|l| l.from == l.to),
+                        "last row lines are vertical: {:?}",
+                        row.lines
+                    );
+                }
+            }
+            // A parent in the window is always below its child (topo order).
+            for p in &parents {
+                if let Some(&j) = in_window.get(p) {
+                    assert!(j > i, "row {i}: parent below");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn first_parent_already_waiting_on_a_lane_to_the_right() {
+        // b and a both have parent m; b's lane opens first (to the left),
+        // a's first parent m is already waited for on that lane.
+        let commits = [n("b", &["m"]), n("a", &["m"]), n("m", &[])];
+        check_invariants(&commits);
+        let (rows, width) = layout(&commits);
+        assert_eq!(width, 2);
+        assert_eq!(rows[2].lane, 0, "the left lane carries on");
+    }
+
+    #[test]
+    fn second_parent_already_on_another_lane() {
+        // x (on its own lane) and merge both lead to f; merge's second
+        // parent f is already on x's lane.
+        let commits = [
+            n("x", &["f"]),
+            n("merge", &["m", "f"]),
+            n("m", &["root"]),
+            n("f", &["root"]),
+            n("root", &[]),
+        ];
+        check_invariants(&commits);
+        assert!(layout(&commits).0[1].merge);
+    }
+
+    #[test]
+    fn a_parent_outside_the_window_mid_list() {
+        // b's parent "old" isn't shown; its lane continues to the bottom.
+        let commits = [
+            n("a", &["c"]),
+            n("b", &["old"]),
+            n("c", &["d"]),
+            n("d", &[]),
+        ];
+        check_invariants(&commits);
+        let (rows, _) = layout(&commits);
+        let last = rows.last().unwrap();
+        assert!(
+            last.lines
+                .iter()
+                .any(|l| l.from == l.to && l.from != last.lane)
+        );
+    }
+
+    #[test]
+    fn criss_cross_merge() {
+        let commits = [
+            n("m1", &["a", "b"]),
+            n("m2", &["b", "a"]),
+            n("a", &["r"]),
+            n("b", &["r"]),
+            n("r", &[]),
+        ];
+        check_invariants(&commits);
+    }
+
+    #[test]
+    fn several_roots() {
+        let commits = [
+            n("m", &["a", "x"]),
+            n("a", &[]),
+            n("x", &["y"]),
+            n("y", &[]),
+        ];
+        check_invariants(&commits);
+    }
+
+    /// Seeded random histories in topological order (no dependency: a
+    /// small LCG), parents below their child or outside the window.
+    #[test]
+    fn random_histories_keep_the_drawing_invariants() {
+        let mut seed: u64 = 0x5eed_0d1e;
+        let mut rand = |m: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % m
+        };
+        for _ in 0..400 {
+            let len = 2 + rand(30) as usize;
+            let mut commits = Vec::with_capacity(len);
+            for i in 0..len {
+                let mut parents: Vec<String> = Vec::new();
+                for _ in 0..rand(4) {
+                    let p = if rand(5) == 0 {
+                        format!("out{}", rand(3))
+                    } else if i + 1 < len {
+                        format!("c{}", i + 1 + rand((len - i - 1) as u64) as usize)
+                    } else {
+                        continue;
+                    };
+                    if !parents.contains(&p) {
+                        parents.push(p);
+                    }
+                }
+                let refs: Vec<&str> = parents.iter().map(String::as_str).collect();
+                commits.push(n(&format!("c{i}"), &refs));
+            }
+            check_invariants(&commits);
+        }
+    }
+
+    #[test]
+    fn pinned_labels_and_detached_head_parse() {
+        // What Git 2.51 prints with log_args' --decorate-refs, detached, in a
+        // repository whose log.excludeDecoration hides refs/remotes/*
+        // (checked by hand: the pinned refs still print).
+        assert_eq!(
+            parse_refs(
+                "HEAD, tag: refs/tags/v1, refs/remotes/origin/main, refs/remotes/origin/HEAD, refs/heads/main"
+            ),
+            vec![
+                RefLabel {
+                    name: "HEAD".into(),
+                    kind: RefKind::Head
+                },
+                RefLabel {
+                    name: "v1".into(),
+                    kind: RefKind::Tag
+                },
+                RefLabel {
+                    name: "main".into(),
+                    kind: RefKind::Github
+                },
+                RefLabel {
+                    name: "main".into(),
+                    kind: RefKind::Local
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn unreadable_lines_still_count_toward_a_full_window() {
+        let a = "a".repeat(40);
+        let out = format!("{a}\0\0Octo\01\0One\0\nbroken line\n");
+        let graph = build_graph(&out, 2).unwrap();
+        assert_eq!((graph.commits.len(), graph.unparsed), (1, 1));
+        assert!(graph.more, "1 read + 1 unreadable filled a window of 2");
     }
 }
