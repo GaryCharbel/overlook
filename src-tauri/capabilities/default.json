@@ -17,6 +17,7 @@
     "allow-pull-open",
     "allow-repo-branches",
     "allow-repo-fetch",
-    "allow-repo-graph"
+    "allow-repo-graph",
+    "allow-repo-set-working-branch"
   ]
 }

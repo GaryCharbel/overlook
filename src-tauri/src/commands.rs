@@ -9,13 +9,15 @@ use serde::Serialize;
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::core::branches::BranchList;
+use crate::core::branches::{BranchList, is_branch_choice};
 use crate::core::discovery::RepoKind;
 use crate::core::github::{GithubRepo, PrSummary};
 use crate::core::graph::Graph;
 use crate::core::pulls::{PullRequest, is_pull_url};
 use crate::core::status::{Head, Upstream};
-use crate::sources::branches::{BranchesReading, Fetched, MergedPrs, read_repo_branches};
+use crate::sources::branches::{
+    BranchesReading, Fetched, MergedPrs, branch_names, read_repo_branches,
+};
 use crate::sources::discovery::scan_folders;
 use crate::sources::fetch::{FETCH_TIMEOUT, FetchOutcome, fetch_repo};
 use crate::sources::github::{GithubReading, read_github_all};
@@ -498,9 +500,13 @@ pub async fn pull_open(url: String, app: tauri::AppHandle) -> Result<(), Command
 )]
 pub enum BranchesInfo {
     Ok {
-        list: BranchList,
+        // Boxed: a reading is far larger than a failure.
+        list: Box<BranchList>,
         fetched: Fetched,
         merged_prs: MergedPrs,
+        /// The working branch chosen for this repository, or None for the
+        /// default (develop, else the default branch).
+        working_choice: Option<String>,
         /// Unix seconds of this reading.
         read_at: u64,
     },
@@ -525,30 +531,85 @@ pub async fn repo_branches(
     let runner = Arc::clone(&runner);
     tauri::async_runtime::spawn_blocking(move || {
         let _one_at_a_time = BRANCHES.lock().unwrap_or_else(|e| e.into_inner());
-        let folders = store.load()?.folders;
-        let checked = check_paths(&folders, std::slice::from_ref(&path));
+        let settings = store.load()?;
+        let checked = check_paths(&settings.folders, std::slice::from_ref(&path));
         let Some(Checked::Allowed { real, .. }) = checked.into_iter().next() else {
             return Ok(BranchesInfo::Failed {
                 title: "This folder isn't there any more, or isn't in your folders".into(),
                 action: "Press F5 to refresh the list.".into(),
             });
         };
-        Ok(match read_repo_branches(runner.as_ref(), &real) {
-            BranchesReading::Ok {
-                list,
-                fetched,
-                merged_prs,
-            } => BranchesInfo::Ok {
-                list,
-                fetched,
-                merged_prs,
-                read_at: now_unix(),
+        let preferred = settings.working_branch_for(&real);
+        Ok(
+            match read_repo_branches(runner.as_ref(), &real, preferred) {
+                BranchesReading::Ok {
+                    list,
+                    fetched,
+                    merged_prs,
+                } => BranchesInfo::Ok {
+                    list: Box::new(list),
+                    fetched,
+                    merged_prs,
+                    working_choice: preferred.map(str::to_string),
+                    read_at: now_unix(),
+                },
+                BranchesReading::Failed { title, action } => BranchesInfo::Failed { title, action },
             },
-            BranchesReading::Failed { title, action } => BranchesInfo::Failed { title, action },
-        })
+        )
     })
     .await
     .map_err(|e| stopped("Reading the branches", e))?
+}
+
+/// Remembers the branch Branches compares this repository with (None goes
+/// back to develop, else the default branch). Writes only Overlook's own
+/// settings file, never the repository. Same folder boundary as the
+/// readers; the branch must be one the repository has.
+#[tauri::command]
+pub async fn repo_set_working_branch(
+    path: String,
+    branch: Option<String>,
+    store: State<'_, SharedSettings>,
+    runner: State<'_, SharedRunner>,
+) -> Result<(), CommandError> {
+    let store = Arc::clone(&store);
+    let runner = Arc::clone(&runner);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one_at_a_time = BRANCHES.lock().unwrap_or_else(|e| e.into_inner());
+        set_working_branch(&store, runner.as_ref(), &path, branch.as_deref())
+    })
+    .await
+    .map_err(|e| stopped("Saving the branch to compare with", e))?
+}
+
+/// The work of `repo_set_working_branch`, without Tauri.
+fn set_working_branch(
+    store: &SettingsStore,
+    runner: &dyn Runner,
+    path: &str,
+    branch: Option<&str>,
+) -> Result<(), CommandError> {
+    let folders = store.load()?.folders;
+    let checked = check_paths(&folders, &[path.to_string()]);
+    let Some(Checked::Allowed { real, .. }) = checked.into_iter().next() else {
+        return Err(CommandError {
+            title: "This folder isn't there any more, or isn't in your folders".into(),
+            action: "Press F5 to refresh the list.".into(),
+        });
+    };
+    if let Some(b) = branch {
+        let names = branch_names(runner, &real)
+            .map_err(|(title, action)| CommandError { title, action })?;
+        if !is_branch_choice(b, &names.local(), &names.github()) {
+            let shown: String = b.chars().filter(|c| !c.is_control()).take(80).collect();
+            return Err(CommandError {
+                title: format!("This repository has no branch called \"{shown}\""),
+                action: "It may have been deleted or pruned. Press F5, then choose again.".into(),
+            });
+        }
+    }
+    store.set_working_branch(&real, branch)?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -702,7 +763,7 @@ mod tests {
     #[test]
     fn branches_reply_uses_the_screens_field_names() {
         let reply = BranchesInfo::Ok {
-            list: BranchList {
+            list: Box::new(BranchList {
                 bases: Bases {
                     working_name: "develop".into(),
                     working_ref: "refs/remotes/origin/develop".into(),
@@ -712,13 +773,15 @@ mod tests {
                 branches: vec![],
                 unparsed: 0,
                 github_known: true,
-            },
+                preferred_missing: Some("next".into()),
+            }),
             fetched: Fetched::At { at: 5 },
             merged_prs: MergedPrs::Failed {
                 title: "t".into(),
                 action: "a".into(),
                 offline: true,
             },
+            working_choice: Some("next".into()),
             read_at: 9,
         };
         let v = serde_json::to_value(&reply).unwrap();
@@ -730,9 +793,86 @@ mod tests {
             serde_json::json!({"state": "failed", "title": "t", "action": "a", "offline": true})
         );
         assert_eq!(v["list"]["githubKnown"], true);
+        assert_eq!(v["list"]["preferredMissing"], "next");
+        assert_eq!(v["workingChoice"], "next");
         let v = serde_json::to_value(MergedPrs::Read { complete: false }).unwrap();
         assert_eq!(v, serde_json::json!({"state": "read", "complete": false}));
         let v = serde_json::to_value(Fetched::Never).unwrap();
         assert_eq!(v, serde_json::json!({"kind": "never"}));
+    }
+
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=Octo Cat",
+                "-c",
+                "user.email=octo@example.com",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .expect("git must be installed to run these tests")
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    /// A folder chosen in the settings, holding a repository with main and
+    /// next, and a settings store in another temporary folder.
+    fn chosen_repo() -> (tempfile::TempDir, std::path::PathBuf, SettingsStore) {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("code");
+        let repo = folder.join("app");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        git(&repo, &["branch", "next"]);
+        let store = SettingsStore::new(root.path().join("config").join("settings.json"));
+        store.add_folder(&folder).unwrap();
+        (root, repo, store)
+    }
+
+    #[test]
+    fn set_working_branch_saves_only_an_existing_branch() {
+        let (_root, repo, store) = chosen_repo();
+        let runner = crate::sources::runner::SystemRunner::default();
+        let path = repo.to_string_lossy().into_owned();
+        set_working_branch(&store, &runner, &path, Some("next")).unwrap();
+        let real = crate::sources::status::real_path(&repo).unwrap();
+        assert_eq!(
+            store.load().unwrap().working_branch_for(&real),
+            Some("next")
+        );
+
+        for bad in ["gone", "HEAD", "refs/heads/next", ""] {
+            let err = set_working_branch(&store, &runner, &path, Some(bad)).unwrap_err();
+            assert!(
+                err.title.contains("no branch called"),
+                "{bad:?}: {}",
+                err.title
+            );
+        }
+        // A refused choice leaves the saved one alone.
+        assert_eq!(
+            store.load().unwrap().working_branch_for(&real),
+            Some("next")
+        );
+
+        set_working_branch(&store, &runner, &path, None).unwrap();
+        assert_eq!(store.load().unwrap().working_branch_for(&real), None);
+    }
+
+    #[test]
+    fn set_working_branch_refuses_a_folder_outside_the_chosen_ones() {
+        let (_root, _repo, store) = chosen_repo();
+        let outside = tempfile::tempdir().unwrap();
+        git(outside.path(), &["init", "-q", "-b", "main"]);
+        let runner = crate::sources::runner::SystemRunner::default();
+        let path = outside.path().to_string_lossy().into_owned();
+        let err = set_working_branch(&store, &runner, &path, Some("main")).unwrap_err();
+        assert!(err.title.contains("isn't in your folders"), "{}", err.title);
+        let err = set_working_branch(&store, &runner, &path, None).unwrap_err();
+        assert!(err.title.contains("isn't in your folders"), "{}", err.title);
+        assert!(store.load().unwrap().working_branch.is_empty());
     }
 }

@@ -153,3 +153,6 @@ th[aria-sort="descending"] .sort-button::after {
   height: 1.5rem;
   margin-left: auto;
 }
+.br-compare select {
+  max-width: 12rem;
+}

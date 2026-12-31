@@ -36,9 +36,15 @@ impl Bases {
 /// `local` and `github` are short names (`develop`, `main`); `origin_head`
 /// is what `origin/HEAD` points to, if known (`main`). GitHub's copy is
 /// preferred: merges land there first.
-/// Working: develop, else the default branch. Main: main, else master,
+/// Working: `preferred` (the owner's choice for this repository) when it
+/// exists, else develop, else the default branch. Main: main, else master,
 /// else the default branch. None when the repository has none of them.
-pub fn choose_bases(local: &[&str], github: &[&str], origin_head: Option<&str>) -> Option<Bases> {
+pub fn choose_bases(
+    local: &[&str],
+    github: &[&str],
+    origin_head: Option<&str>,
+    preferred: Option<&str>,
+) -> Option<Bases> {
     let find = |name: &str| -> Option<String> {
         if github.contains(&name) {
             Some(format!("refs/remotes/origin/{name}"))
@@ -58,13 +64,35 @@ pub fn choose_bases(local: &[&str], github: &[&str], origin_head: Option<&str>) 
         Some(d) => pick(&["main", "master", d]),
         None => pick(&["main", "master"]),
     }?;
-    let working = pick(&["develop"]).unwrap_or_else(|| main.clone());
+    let working = preferred
+        .filter(|p| is_branch_choice(p, local, github))
+        .and_then(|p| pick(&[p]))
+        .or_else(|| pick(&["develop"]))
+        .unwrap_or_else(|| main.clone());
     Some(Bases {
         working_name: working.0,
         working_ref: working.1,
         main_name: main.0,
         main_ref: main.1,
     })
+}
+
+/// Whether `name` can be chosen as a repository's working branch: a branch
+/// that exists on this PC or on GitHub, by its exact short name. Anything
+/// else (an empty name, `HEAD`, a full ref, a typo) is refused.
+pub fn is_branch_choice(name: &str, local: &[&str], github: &[&str]) -> bool {
+    !name.is_empty()
+        && name != "HEAD"
+        && !name.chars().any(char::is_control)
+        && (local.contains(&name) || github.contains(&name))
+}
+
+/// The chosen working branch when it no longer exists (deleted or pruned):
+/// the screen says so instead of silently comparing with the default.
+pub fn missing_choice(preferred: Option<&str>, local: &[&str], github: &[&str]) -> Option<String> {
+    preferred
+        .filter(|p| !is_branch_choice(p, local, github))
+        .map(str::to_string)
 }
 
 /// The `--format` for `git for-each-ref`: NUL-separated fields, one ref per
@@ -234,6 +262,9 @@ pub struct BranchList {
     /// Any `origin` branch is known. False: no origin remote, or never
     /// fetched, so "only on this PC" says nothing about GitHub.
     pub github_known: bool,
+    /// The working branch chosen for this repository, when it isn't there
+    /// any more: the default (develop, else main) is used instead.
+    pub preferred_missing: Option<String>,
 }
 
 struct Raw<'a> {
@@ -434,6 +465,7 @@ pub fn read_branches(
         branches,
         unparsed,
         github_known,
+        preferred_missing: None,
     }
 }
 
@@ -496,7 +528,13 @@ mod tests {
     use super::*;
 
     fn dev_bases() -> Bases {
-        choose_bases(&["develop", "main"], &["develop", "main"], Some("main")).unwrap()
+        choose_bases(
+            &["develop", "main"],
+            &["develop", "main"],
+            Some("main"),
+            None,
+        )
+        .unwrap()
     }
 
     /// One for-each-ref line with the fields in order.
@@ -542,19 +580,81 @@ mod tests {
             ("main", "refs/remotes/origin/main")
         );
         // No develop: working = main.
-        let b = choose_bases(&["main"], &["main"], Some("main")).unwrap();
+        let b = choose_bases(&["main"], &["main"], Some("main"), None).unwrap();
         assert!(b.same());
         // Only local develop: still used, as a local ref.
-        let b = choose_bases(&["develop", "master"], &["master"], None).unwrap();
+        let b = choose_bases(&["develop", "master"], &["master"], None, None).unwrap();
         assert_eq!(b.working_ref, "refs/heads/develop");
         assert_eq!(b.main_name, "master");
         // An unusual default branch.
-        let b = choose_bases(&["trunk"], &["trunk"], Some("trunk")).unwrap();
+        let b = choose_bases(&["trunk"], &["trunk"], Some("trunk"), None).unwrap();
         assert_eq!(b.main_name, "trunk");
         // Nothing to compare with.
-        assert_eq!(choose_bases(&["feature/x"], &[], None), None);
+        assert_eq!(choose_bases(&["feature/x"], &[], None, None), None);
         // origin/HEAD pointing at a branch that doesn't exist is ignored.
-        assert_eq!(choose_bases(&["feature/x"], &[], Some("gone")), None);
+        assert_eq!(choose_bases(&["feature/x"], &[], Some("gone"), None), None);
+    }
+
+    #[test]
+    fn a_chosen_working_branch_wins_when_it_exists() {
+        let local = ["develop", "main", "next"];
+        // Only on this PC: its local ref.
+        let b = choose_bases(&local, &["develop", "main"], Some("main"), Some("next")).unwrap();
+        assert_eq!(
+            (b.working_name.as_str(), b.working_ref.as_str()),
+            ("next", "refs/heads/next")
+        );
+        assert_eq!(b.main_ref, "refs/remotes/origin/main");
+        assert_eq!(
+            missing_choice(Some("next"), &local, &["develop", "main"]),
+            None
+        );
+        // On GitHub too: GitHub's copy, like develop.
+        let b = choose_bases(&local, &["main", "next"], Some("main"), Some("next")).unwrap();
+        assert_eq!(b.working_ref, "refs/remotes/origin/next");
+        // Choosing main compares with main even when develop exists.
+        let b = choose_bases(&local, &["develop", "main"], Some("main"), Some("main")).unwrap();
+        assert!(b.same());
+        // Only on GitHub.
+        let b = choose_bases(&["main"], &["main", "release"], None, Some("release")).unwrap();
+        assert_eq!(b.working_ref, "refs/remotes/origin/release");
+    }
+
+    #[test]
+    fn a_chosen_branch_that_is_gone_falls_back_and_says_so() {
+        let local = ["develop", "main"];
+        let b = choose_bases(&local, &local, Some("main"), Some("next")).unwrap();
+        assert_eq!(b.working_name, "develop");
+        assert_eq!(
+            missing_choice(Some("next"), &local, &local),
+            Some("next".to_string())
+        );
+        // No develop either: main.
+        let b = choose_bases(&["main"], &["main"], None, Some("next")).unwrap();
+        assert!(b.same());
+        assert_eq!(missing_choice(None, &local, &local), None);
+    }
+
+    #[test]
+    fn only_an_existing_branch_name_can_be_chosen() {
+        let local = ["main", "feature/x"];
+        let github = ["main", "release"];
+        assert!(is_branch_choice("feature/x", &local, &github));
+        assert!(is_branch_choice("release", &local, &github));
+        for bad in [
+            "",
+            "HEAD",
+            "refs/heads/main",
+            "origin/main",
+            "Main",
+            "gone",
+            "main\n",
+        ] {
+            assert!(!is_branch_choice(bad, &local, &github), "{bad:?}");
+        }
+        // A bad choice never becomes the working branch.
+        let b = choose_bases(&local, &github, None, Some("HEAD")).unwrap();
+        assert_eq!(b.working_name, "main");
     }
 
     #[test]
@@ -562,7 +662,7 @@ mod tests {
         let f = branch_format(&dev_bases());
         assert!(f.contains("%(ahead-behind:refs/remotes/origin/develop)"));
         assert!(f.contains("%(ahead-behind:refs/remotes/origin/main)"));
-        let same = choose_bases(&["main"], &["main"], None).unwrap();
+        let same = choose_bases(&["main"], &["main"], None, None).unwrap();
         assert_eq!(branch_format(&same).matches("ahead-behind").count(), 1);
     }
 
@@ -707,7 +807,7 @@ mod tests {
 
     #[test]
     fn squash_merged_pull_requests_count_as_merged() {
-        let bases = choose_bases(&["main"], &["main"], Some("main")).unwrap();
+        let bases = choose_bases(&["main"], &["main"], Some("main"), None).unwrap();
         let out = [
             line(
                 "refs/heads/feat/squashed",
@@ -947,7 +1047,7 @@ mod tests {
 
     #[test]
     fn a_reused_branch_name_matches_the_pull_request_at_its_tip() {
-        let bases = choose_bases(&["main"], &["main"], None).unwrap();
+        let bases = choose_bases(&["main"], &["main"], None, None).unwrap();
         let out = line("refs/heads/fix/ci", "w1", "", "", "1", "", "2 4", None);
         let prs = [
             MergedPr {
@@ -1039,7 +1139,7 @@ mod tests {
 
     #[test]
     fn no_github_branches_known() {
-        let bases = choose_bases(&["main"], &[], None).unwrap();
+        let bases = choose_bases(&["main"], &[], None, None).unwrap();
         let out = line("refs/heads/topic", "t1", "", "", "1", "", "1 0", None);
         let list = read_branches(&out, &bases, &[], HERE);
         assert!(!list.github_known);

@@ -47,6 +47,7 @@ pub fn run() {
             commands::repo_branches,
             commands::repo_fetch,
             commands::repo_graph,
+            commands::repo_set_working_branch,
         ])
         .run(tauri::generate_context!())
         .expect("Overlook could not start its window");

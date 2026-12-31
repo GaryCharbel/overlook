@@ -9,8 +9,8 @@ use std::time::UNIX_EPOCH;
 use serde::Serialize;
 
 use crate::core::branches::{
-    BranchList, MERGED_PR_FIELDS, MergedPr, branch_format, choose_bases, parse_merged_prs,
-    read_branches,
+    BranchList, MERGED_PR_FIELDS, MergedPr, branch_format, choose_bases, missing_choice,
+    parse_merged_prs, read_branches,
 };
 use crate::core::github::{GhProblem, classify_gh_error};
 use crate::core::policy::Tool;
@@ -260,37 +260,40 @@ fn merged_prs(runner: &dyn Runner, repo: &Path) -> (Vec<MergedPr>, MergedPrs) {
     }
 }
 
-/// Reads one repository's branches. `repo` is already inside the chosen
-/// folders (the command checks). If a branch it compares with disappears
-/// between two git calls (a fetch pruning it), it reads once more.
-pub fn read_repo_branches(runner: &dyn Runner, repo: &Path) -> BranchesReading {
-    match read_once(runner, repo) {
-        Attempt::BaseVanished => match read_once(runner, repo) {
-            Attempt::Done(reading) => reading,
-            Attempt::BaseVanished => failed(
-                "A branch Overlook compares with changed while it was reading",
-                "Press F5 to read the branches again.",
-            ),
-        },
-        Attempt::Done(reading) => reading,
+/// The repository's branch names: this PC's (`refs/heads/*`) and its GitHub
+/// copies (`refs/remotes/origin/*`, without `HEAD`), as short names.
+pub struct BranchNames {
+    pub local: Vec<String>,
+    pub github: Vec<String>,
+}
+
+impl BranchNames {
+    pub fn local(&self) -> Vec<&str> {
+        self.local.iter().map(String::as_str).collect()
+    }
+    pub fn github(&self) -> Vec<&str> {
+        self.github.iter().map(String::as_str).collect()
     }
 }
 
-enum Attempt {
-    Done(BranchesReading),
-    /// `for-each-ref` couldn't find the working or main branch.
-    BaseVanished,
-}
-
-fn read_once(runner: &dyn Runner, repo: &Path) -> Attempt {
-    use Attempt::Done;
+/// Lists the repository's branch names. `repo` is already inside the chosen
+/// folders (the caller checks). An error is what happened and what to do.
+pub fn branch_names(runner: &dyn Runner, repo: &Path) -> Result<BranchNames, (String, String)> {
+    let reason = |r: BranchesReading| match r {
+        BranchesReading::Failed { title, action } => (title, action),
+        // git() only returns failures; never panic in a release build.
+        BranchesReading::Ok { .. } => (
+            "Git couldn't list the branches".to_string(),
+            "Press F5 to try again.".to_string(),
+        ),
+    };
     if !repo.is_dir() {
-        return Done(failed(
-            "This folder isn't there any more",
-            "It may have been moved or deleted. Press F5 to update the list.",
+        return Err((
+            "This folder isn't there any more".into(),
+            "It may have been moved or deleted. Press F5 to update the list.".into(),
         ));
     }
-    let names = match git(
+    let names = git(
         runner,
         repo,
         &[
@@ -299,19 +302,57 @@ fn read_once(runner: &dyn Runner, repo: &Path) -> Attempt {
             "refs/heads",
             "refs/remotes/origin",
         ],
-    ) {
-        Ok(out) => out,
-        Err(reading) => return Done(*reading),
-    };
-    let local: Vec<&str> = names
+    )
+    .map_err(|r| reason(*r))?;
+    let local = names
         .lines()
         .filter_map(|l| l.trim().strip_prefix("refs/heads/"))
+        .map(str::to_string)
         .collect();
-    let github: Vec<&str> = names
+    let github = names
         .lines()
         .filter_map(|l| l.trim().strip_prefix("refs/remotes/origin/"))
         .filter(|n| *n != "HEAD")
+        .map(str::to_string)
         .collect();
+    Ok(BranchNames { local, github })
+}
+
+/// Reads one repository's branches, compared with `preferred` when it is
+/// one of them (the working branch chosen for this repository), else with
+/// develop or the default branch. `repo` is already inside the chosen
+/// folders (the command checks). If a branch it compares with disappears
+/// between two git calls (a fetch pruning it), it reads once more.
+pub fn read_repo_branches(
+    runner: &dyn Runner,
+    repo: &Path,
+    preferred: Option<&str>,
+) -> BranchesReading {
+    match read_once(runner, repo, preferred) {
+        Attempt::BaseVanished => match read_once(runner, repo, preferred) {
+            Attempt::Done(reading) => *reading,
+            Attempt::BaseVanished => failed(
+                "A branch Overlook compares with changed while it was reading",
+                "Press F5 to read the branches again.",
+            ),
+        },
+        Attempt::Done(reading) => *reading,
+    }
+}
+
+enum Attempt {
+    Done(Box<BranchesReading>),
+    /// `for-each-ref` couldn't find the working or main branch.
+    BaseVanished,
+}
+
+fn read_once(runner: &dyn Runner, repo: &Path, preferred: Option<&str>) -> Attempt {
+    let done = |r: BranchesReading| Attempt::Done(Box::new(r));
+    let names = match branch_names(runner, repo) {
+        Ok(n) => n,
+        Err((title, action)) => return done(failed(title, action)),
+    };
+    let (local, github) = (names.local(), names.github());
     // origin/HEAD names GitHub's default branch, when the clone recorded it.
     let origin_head = runner
         .run(
@@ -327,8 +368,8 @@ fn read_once(runner: &dyn Runner, repo: &Path) -> Attempt {
                 .trim_start_matches("refs/remotes/origin/")
                 .to_string()
         });
-    let Some(bases) = choose_bases(&local, &github, origin_head.as_deref()) else {
-        return Done(failed(
+    let Some(bases) = choose_bases(&local, &github, origin_head.as_deref(), preferred) else {
+        return done(failed(
             "This repository has no main, master or develop branch to compare with",
             "Branches are compared with develop or the default branch. Create one, or fetch it with the Fetch button.",
         ));
@@ -346,9 +387,9 @@ fn read_once(runner: &dyn Runner, repo: &Path) -> Attempt {
         }
         Ok(o) => match classify(o) {
             Ok(out) => out,
-            Err(reading) => return Done(*reading),
+            Err(reading) => return Attempt::Done(reading),
         },
-        Err(reading) => return Done(*reading),
+        Err(reading) => return Attempt::Done(reading),
     };
     let (prs, merged_prs) = merged_prs(runner, repo);
     // Git reports worktree folders by their full (long) path; compare with
@@ -358,13 +399,14 @@ fn read_once(runner: &dyn Runner, repo: &Path) -> Attempt {
         .to_string_lossy()
         .into_owned();
     let mut list = read_branches(&out, &bases, &prs, &here);
+    list.preferred_missing = missing_choice(preferred, &local, &github);
     // Git keeps listing a worktree whose folder was deleted by hand.
     for b in &mut list.branches {
         if let Some(folder) = &b.worktree {
             b.worktree_missing = !Path::new(folder).is_dir();
         }
     }
-    Done(BranchesReading::Ok {
+    done(BranchesReading::Ok {
         list,
         fetched: fetched(runner, repo),
         merged_prs,

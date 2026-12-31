@@ -8,7 +8,9 @@ use std::sync::Mutex;
 
 use overlook_lib::core::branches::{Merged, Place, VsGithub};
 use overlook_lib::core::policy::{self, Tool};
-use overlook_lib::sources::branches::{BranchesReading, Fetched, MergedPrs, read_repo_branches};
+use overlook_lib::sources::branches::{
+    BranchesReading, Fetched, MergedPrs, branch_names, read_repo_branches,
+};
 use overlook_lib::sources::runner::{Output, RunError, Runner, SystemRunner};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -191,7 +193,7 @@ fn reads_every_branch_with_where_it_lives_and_whether_its_merged() {
         list,
         fetched,
         merged_prs,
-    } = read_repo_branches(&runner, &s.clone)
+    } = read_repo_branches(&runner, &s.clone, None)
     else {
         panic!("expected a reading");
     };
@@ -275,7 +277,7 @@ fn merged_pull_requests_that_cant_be_read_are_reported_not_hidden() {
     }));
     let BranchesReading::Ok {
         list, merged_prs, ..
-    } = read_repo_branches(&runner, &s.clone)
+    } = read_repo_branches(&runner, &s.clone, None)
     else {
         panic!("expected a reading");
     };
@@ -304,7 +306,7 @@ fn merged_pull_requests_that_cant_be_read_are_reported_not_hidden() {
 fn a_worktree_reads_the_same_branches_and_marks_its_own_checkout() {
     let s = sample();
     let runner = FakeGh::new(ok("[]"));
-    let BranchesReading::Ok { list, .. } = read_repo_branches(&runner, &s.worktree) else {
+    let BranchesReading::Ok { list, .. } = read_repo_branches(&runner, &s.worktree, None) else {
         panic!("expected a reading");
     };
     let wip = list
@@ -325,7 +327,7 @@ fn a_worktree_whose_folder_was_deleted_is_marked_missing() {
     let s = sample();
     std::fs::remove_dir_all(&s.worktree).unwrap();
     let runner = FakeGh::new(ok("[]"));
-    let BranchesReading::Ok { list, .. } = read_repo_branches(&runner, &s.clone) else {
+    let BranchesReading::Ok { list, .. } = read_repo_branches(&runner, &s.clone, None) else {
         panic!("expected a reading");
     };
     let wip = list
@@ -343,7 +345,7 @@ fn no_branch_to_compare_with_says_what_to_do() {
     git(dir.path(), &["init", "-q", "-b", "feature/only"]);
     commit(dir.path(), "first");
     let runner = FakeGh::new(ok("[]"));
-    match read_repo_branches(&runner, dir.path()) {
+    match read_repo_branches(&runner, dir.path(), None) {
         BranchesReading::Failed { title, action } => {
             assert!(title.contains("no main, master or develop"), "{title}");
             assert!(action.contains("Fetch"), "{action}");
@@ -366,7 +368,7 @@ fn a_repository_without_github_uses_git_only() {
         list,
         merged_prs,
         fetched,
-    } = read_repo_branches(&runner, dir.path())
+    } = read_repo_branches(&runner, dir.path(), None)
     else {
         panic!("expected a reading");
     };
@@ -415,7 +417,7 @@ fn a_base_vanishing_mid_read_is_read_again() {
         fail_times: Mutex::new(1),
     };
     assert!(matches!(
-        read_repo_branches(&runner, &s.clone),
+        read_repo_branches(&runner, &s.clone, None),
         BranchesReading::Ok { .. }
     ));
     // Twice in a row: says so instead of retrying forever.
@@ -424,7 +426,7 @@ fn a_base_vanishing_mid_read_is_read_again() {
         stderr: "fatal: failed to find 'refs/remotes/origin/develop'",
         fail_times: Mutex::new(5),
     };
-    match read_repo_branches(&runner, &s.clone) {
+    match read_repo_branches(&runner, &s.clone, None) {
         BranchesReading::Failed { title, action } => {
             assert!(title.contains("changed while it was reading"), "{title}");
             assert!(action.contains("F5"), "{action}");
@@ -441,7 +443,7 @@ fn an_old_git_says_which_version_is_needed() {
         stderr: "fatal: unknown field name: ahead-behind:refs/remotes/origin/develop",
         fail_times: Mutex::new(5),
     };
-    match read_repo_branches(&runner, &s.clone) {
+    match read_repo_branches(&runner, &s.clone, None) {
         BranchesReading::Failed { title, action } => {
             assert!(title.contains("Git 2.41"), "{title}");
             assert!(action.contains("winget upgrade Git.Git"), "{action}");
@@ -458,7 +460,7 @@ fn a_fork_pull_request_with_the_same_branch_name_doesnt_count() {
         s.squashed_oid
     );
     let runner = FakeGh::new(ok(&prs));
-    let BranchesReading::Ok { list, .. } = read_repo_branches(&runner, &s.clone) else {
+    let BranchesReading::Ok { list, .. } = read_repo_branches(&runner, &s.clone, None) else {
         panic!("expected a reading");
     };
     let sq = list
@@ -476,7 +478,7 @@ fn more_merged_pull_requests_than_looked_at_is_reported() {
         .map(|i| format!(r#"{{"number":{i},"headRefName":"old/{i}","headRefOid":"x{i}"}}"#))
         .collect();
     let runner = FakeGh::new(ok(&format!("[{}]", many.join(","))));
-    let BranchesReading::Ok { merged_prs, .. } = read_repo_branches(&runner, &s.clone) else {
+    let BranchesReading::Ok { merged_prs, .. } = read_repo_branches(&runner, &s.clone, None) else {
         panic!("expected a reading");
     };
     assert_eq!(merged_prs, MergedPrs::Read { complete: false });
@@ -511,8 +513,54 @@ fn the_full_branch_listing_runs_once() {
         full: Mutex::new(0),
     };
     assert!(matches!(
-        read_repo_branches(&runner, &s.clone),
+        read_repo_branches(&runner, &s.clone, None),
         BranchesReading::Ok { .. }
     ));
     assert_eq!(*runner.full.lock().unwrap(), 1);
+}
+
+#[test]
+fn compares_with_the_chosen_working_branch() {
+    let s = sample();
+    let runner = FakeGh::new(ok("[]"));
+    // feature/pushed exists here and on GitHub: GitHub's copy is the base.
+    let BranchesReading::Ok { list, .. } =
+        read_repo_branches(&runner, &s.clone, Some("feature/pushed"))
+    else {
+        panic!("expected a reading");
+    };
+    assert_eq!(list.bases.working_name, "feature/pushed");
+    assert_eq!(list.bases.working_ref, "refs/remotes/origin/feature/pushed");
+    assert_eq!(list.bases.main_name, "main");
+    assert_eq!(list.preferred_missing, None);
+    // develop is now just a branch, compared like any other.
+    let develop = list
+        .branches
+        .iter()
+        .find(|b| b.name == "develop")
+        .expect("develop listed");
+    assert!(develop.vs_working.is_some(), "{develop:?}");
+}
+
+#[test]
+fn a_chosen_branch_that_is_gone_falls_back_to_develop_and_says_so() {
+    let s = sample();
+    let runner = FakeGh::new(ok("[]"));
+    let BranchesReading::Ok { list, .. } = read_repo_branches(&runner, &s.clone, Some("gone"))
+    else {
+        panic!("expected a reading");
+    };
+    assert_eq!(list.bases.working_name, "develop");
+    assert_eq!(list.preferred_missing.as_deref(), Some("gone"));
+}
+
+#[test]
+fn lists_branch_names_on_this_pc_and_github() {
+    let s = sample();
+    let runner = FakeGh::new(ok("[]"));
+    let names = branch_names(&runner, &s.clone).unwrap_or_else(|_| panic!("names"));
+    assert!(names.local.contains(&"wip/local".to_string()));
+    assert!(!names.local.contains(&"old/remote".to_string()));
+    assert!(names.github.contains(&"old/remote".to_string()));
+    assert!(!names.github.iter().any(|n| n == "HEAD"));
 }

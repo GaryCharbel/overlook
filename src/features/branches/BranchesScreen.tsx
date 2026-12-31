@@ -12,6 +12,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   branchesKey,
   fetchRepo,
+  setWorkingBranch,
   useRepoBranches,
   type Branch,
   type BranchesInfo,
@@ -164,6 +165,35 @@ export function BranchesScreen({
     fetch.reset();
     fetch.mutate(readPath);
   };
+  // "Compared with": saved in Overlook's settings, then read again.
+  const choose = useMutation({
+    mutationFn: ({ p, branch }: { p: string; branch: string | null }) =>
+      setWorkingBranch(p, branch),
+    onSuccess: (_data, { p }) => {
+      void client.invalidateQueries({ queryKey: branchesKey(p) });
+    },
+  });
+  const chooseProblem =
+    choose.error && choose.variables?.p === readPath
+      ? {
+          title: choose.error.message,
+          action:
+            choose.error instanceof CoreError
+              ? choose.error.action
+              : "Choose again. If it keeps failing, restart Overlook.",
+        }
+      : null;
+  const branchNames = useMemo(
+    () => (data ? [...new Set(data.list.branches.map((b) => b.name))].sort() : []),
+    [data],
+  );
+  // The default rule: develop when the repository has it, else main.
+  const defaultName = data
+    ? branchNames.includes("develop")
+      ? "develop"
+      : data.list.bases.mainName
+    : "";
+  const choice = data && !data.list.preferredMissing ? (data.workingChoice ?? "") : "";
   const sortBy = (key: SortKey) =>
     setSort((s) =>
       s.key === key
@@ -381,6 +411,24 @@ export function BranchesScreen({
               ))}
             </select>
           </label>
+          <label className="br-repo br-compare">
+            <span className="br-repo-label">Compared with</span>
+            <select
+              value={choice}
+              disabled={!data || choose.isPending}
+              onChange={(e) => {
+                if (!readPath) return;
+                choose.mutate({ p: readPath, branch: e.target.value || null });
+              }}
+            >
+              <option value="">Default ({defaultName || "develop or main"})</option>
+              {branchNames.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
           <div className="pr-search" role="search">
             <Search aria-hidden size="1.1em" />
             <input
@@ -439,6 +487,14 @@ export function BranchesScreen({
           ? `${plural(data.list.branches.length, "branch", "branches")}${filtering ? `, ${shown.length} shown` : ""}`
           : ""}
       </p>
+      {chooseProblem && (
+        <div className="notice notice-warning" role="alert">
+          <p className="tool-problem">{chooseProblem.title}</p>
+          <p className="tool-action">
+            <RichText text={chooseProblem.action} />
+          </p>
+        </div>
+      )}
       {fetchProblem && (
         <div className="notice notice-warning" role="alert">
           <p className="tool-problem">{fetchProblem.title}</p>
@@ -455,6 +511,14 @@ export function BranchesScreen({
 /** What the reading couldn't fully tell, with what to do. */
 function Notices({ data }: { data: Extract<BranchesInfo, { state: "ok" }> }) {
   const notes: { key: string; title: string; action: string }[] = [];
+  const missing = data.list.preferredMissing;
+  if (missing) {
+    notes.push({
+      key: "choice",
+      title: `${missing} isn't there any more, so branches are compared with ${data.list.bases.workingName}`,
+      action: "Choose another branch in Compared with, or Default.",
+    });
+  }
   const m = data.mergedPrs;
   if (m.state === "failed") {
     notes.push({
