@@ -393,6 +393,97 @@ describe("Repositories screen", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
+  describe("folded worktrees", () => {
+    const foldedSample = () =>
+      sample({
+        repos: [
+          {
+            path: "C:\\Sample\\app",
+            name: "app",
+            kind: "main",
+            folder: "C:\\Sample",
+            worktrees: 1,
+          },
+          {
+            path: "C:\\Sample\\app-feature",
+            name: "app-feature",
+            kind: "worktree",
+            folder: "C:\\Sample",
+            main: "C:\\Sample\\app",
+          },
+        ],
+      });
+
+    it("issue #50: when the status read fails, the worktree tip says unreadable, not pending", async () => {
+      repos.mockResolvedValue(foldedSample());
+      statuses.mockRejectedValue({
+        title: "Reading the status stopped unexpectedly",
+        action: "Press Scan again.",
+      });
+      renderApp("repos");
+      const tag = await screen.findByText("+1 worktree");
+      await waitFor(() =>
+        expect(tag.parentElement?.nextElementSibling?.textContent).toBe(
+          ": Couldn't be read: app-feature.",
+        ),
+      );
+      expect(screen.queryByText(/Not read yet/)).toBeNull();
+    });
+
+    it("issue #52: the worktree names are reachable by keyboard and read once", async () => {
+      repos.mockResolvedValue(foldedSample());
+      statuses.mockResolvedValue({
+        repos: [
+          {
+            path: "C:\\Sample\\app-feature",
+            reading: {
+              state: "ok",
+              status: {
+                head: { kind: "branch", name: "feature", oid: "b".repeat(40) },
+                upstream: { name: "origin/feature", ahead: 0, behind: 0, gone: false },
+                changedEntries: 0,
+                staged: 0,
+                unstaged: 0,
+                untrackedItems: 0,
+                conflicted: 0,
+                stashes: 0,
+                reliable: true,
+              },
+            },
+          },
+        ],
+        checkedAt: 1767000000,
+      });
+      renderApp("repos");
+      const trigger = (await screen.findByText("+1 worktree")).parentElement as HTMLElement;
+      expect(trigger.tabIndex).toBe(0);
+      // Reading mode gets the names next to the tag, not inside it.
+      expect(trigger.textContent).toBe("+1 worktree");
+      await waitFor(() =>
+        expect(trigger.nextElementSibling?.textContent).toBe(
+          ": Nothing to look at in: app-feature.",
+        ),
+      );
+      // Focus opens the tooltip with the names.
+      trigger.focus();
+      expect((await screen.findByRole("tooltip")).textContent).toBe(
+        "Nothing to look at in: app-feature.",
+      );
+    });
+
+    it("issue #51: GitHub is read once for a repository and its folded worktree, on both screens", async () => {
+      repos.mockResolvedValue(foldedSample());
+      renderApp("repos");
+      await waitFor(() =>
+        expect(githubFn).toHaveBeenCalledWith("repos_github", { paths: ["C:\\Sample\\app"] }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Pull requests" }));
+      await screen.findByRole("heading", { name: "Pull requests", level: 1 });
+      // Same list, so Pull requests reuses the reading instead of starting another.
+      expect(githubFn).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("scans again after a folder is removed", async () => {
     repos.mockResolvedValue(sample());
     folders.mockImplementation(async (cmd: string) =>

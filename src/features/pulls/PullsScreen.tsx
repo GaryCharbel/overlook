@@ -12,6 +12,7 @@ import { useMemo, useState } from "react";
 import { CoreError } from "../../api/core";
 import { useGithubLastGood, useRepoGithub } from "../../api/github";
 import { useRepos } from "../../api/repos";
+import { githubPaths } from "../repos/fold";
 import { useGithubLogin } from "../../api/tools";
 import { openPull } from "../../api/pulls";
 import {
@@ -53,7 +54,9 @@ const GROUP: Record<GroupKey, { title: string; tip: string }> = {
 export function PullsScreen({ onOpenSetup }: { onOpenSetup: () => void }) {
   const repos = useRepos();
   const client = useQueryClient();
-  const paths = useMemo(() => repos.data?.repos.map((r) => r.path) ?? [], [repos.data]);
+  // The same list as Repositories (one shared reading): folded worktrees
+  // aren't read twice or counted as failed twice (issue #51).
+  const paths = useMemo(() => githubPaths(repos.data?.repos ?? []), [repos.data]);
   const github = useRepoGithub(paths);
   const lastGood = useGithubLastGood();
   const login = useGithubLogin() ?? null;
