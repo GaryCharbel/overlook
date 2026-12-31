@@ -62,6 +62,16 @@
   --warning-bg: rgb(255 138 61 / 0.14);
   --failed-bg: rgb(255 84 104 / 0.14);
   --unknown-bg: rgb(167 139 250 / 0.16);
+
+  /* Commit graph lanes: decoration only (labels carry the meaning). */
+  --lane-0: #ffb224;
+  --lane-1: #60a5fa;
+  --lane-2: #34d399;
+  --lane-3: #f472b6;
+  --lane-4: #a78bfa;
+  --lane-5: #22d3ee;
+  --lane-6: #ff8a3d;
+  --lane-7: #a3e635;
 }
 
 :root[data-theme="light"] {
@@ -89,6 +99,15 @@
   --warning-bg: rgb(154 67 8 / 0.1);
   --failed-bg: rgb(179 36 58 / 0.1);
   --unknown-bg: rgb(100 64 216 / 0.12);
+
+  --lane-0: #b86e00;
+  --lane-1: #1d64c8;
+  --lane-2: #08704c;
+  --lane-3: #b0306f;
+  --lane-4: #6440d8;
+  --lane-5: #0e7490;
+  --lane-6: #9a4308;
+  --lane-7: #4d7c0f;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Shell, type Route } from "./app/Shell";
 import { BranchesScreen } from "./features/branches/BranchesScreen";
+import { GraphScreen } from "./features/graph/GraphScreen";
 import { PullsScreen } from "./features/pulls/PullsScreen";
 import { ReposScreen } from "./features/repos/ReposScreen";
 import { SetupScreen } from "./features/setup/SetupScreen";
@@ -25,6 +26,13 @@ export default function App({
 }) {
   const [queryClient] = useState(() => client ?? makeQueryClient());
   const [route, setRoute] = useState<Route>(initialRoute);
+  // A branch to find on the Graph screen ("Show in graph" on Branches).
+  // It lasts one visit: leaving the Graph screen forgets it.
+  const [graphFocus, setGraphFocus] = useState<string | null>(null);
+  const go = (next: Route) => {
+    if (next !== "graph") setGraphFocus(null);
+    setRoute(next);
+  };
   // The repository on the Branches screen, remembered between runs.
   const [branchesRepo, setBranchesRepo] = useState<string | null>(() => {
     try {
@@ -34,6 +42,8 @@ export default function App({
     }
   });
   const pickBranchesRepo = (path: string) => {
+    // A branch asked for in one repository means nothing in another.
+    setGraphFocus(null);
     setBranchesRepo(path);
     try {
       localStorage.setItem(BRANCHES_REPO_KEY, path);
@@ -54,22 +64,33 @@ export default function App({
   return (
     <QueryClientProvider client={queryClient}>
       <RadixTooltip.Provider delayDuration={300}>
-        <Shell route={route} onNavigate={setRoute}>
+        <Shell route={route} onNavigate={go}>
           {route === "repos" ? (
             <ReposScreen
-              onOpenSetup={() => setRoute("setup")}
+              onOpenSetup={() => go("setup")}
               onOpenBranches={(path) => {
                 pickBranchesRepo(path);
-                setRoute("branches");
+                go("branches");
               }}
             />
           ) : route === "pulls" ? (
-            <PullsScreen onOpenSetup={() => setRoute("setup")} />
+            <PullsScreen onOpenSetup={() => go("setup")} />
           ) : route === "branches" ? (
             <BranchesScreen
               repoPath={branchesRepo}
               onPickRepo={pickBranchesRepo}
-              onOpenSetup={() => setRoute("setup")}
+              onOpenSetup={() => go("setup")}
+              onShowInGraph={(branch) => {
+                setGraphFocus(branch);
+                go("graph");
+              }}
+            />
+          ) : route === "graph" ? (
+            <GraphScreen
+              repoPath={branchesRepo}
+              onPickRepo={pickBranchesRepo}
+              onOpenSetup={() => go("setup")}
+              focusBranch={graphFocus}
             />
           ) : (
             <SetupScreen />
