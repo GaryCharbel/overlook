@@ -39,18 +39,24 @@ describe("graph lanes", () => {
   });
 
   it("names refs and finds a branch on this PC or GitHub", () => {
-    expect(refView({ name: "origin/feature/x", kind: "github" })).toEqual({
+    // The reader's shape: GitHub branches by name, shown as origin/x.
+    expect(refView({ name: "feature/x", kind: "github" })).toEqual({
       text: "origin/feature/x",
       branch: "feature/x",
     });
-    expect(refView({ name: "feature/x", kind: "github" }).text).toBe("origin/feature/x");
+    // The checked-out branch is one head ref with its name; HEAD only when
+    // detached.
+    expect(refView({ name: "main", kind: "head" })).toEqual({ text: "main", branch: "main" });
+    expect(refView({ name: "HEAD", kind: "head" })).toEqual({ text: "HEAD", branch: null });
     expect(refView({ name: "v1.2", kind: "tag" }).branch).toBeNull();
     const rows = [
-      commit({ refs: [{ name: "main", kind: "local" }] }),
-      commit({ refs: [{ name: "origin/old/topic", kind: "github" }] }),
+      commit({ refs: [{ name: "main", kind: "head" }] }),
+      commit({ refs: [{ name: "old/topic", kind: "github" }] }),
+      commit({ refs: [{ name: "feature/y", kind: "local" }] }),
     ];
     expect(rowOfBranch(rows, "old/topic")).toBe(1);
     expect(rowOfBranch(rows, "main")).toBe(0);
+    expect(rowOfBranch(rows, "feature/y")).toBe(2);
     expect(rowOfBranch(rows, "nope")).toBe(-1);
   });
 

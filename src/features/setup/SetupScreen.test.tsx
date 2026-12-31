@@ -1167,13 +1167,13 @@ describe("Graph screen", () => {
       commits: [
         c(1, {
           refs: [
-            { name: "HEAD", kind: "head" },
-            { name: "develop", kind: "local" },
+            { name: "develop", kind: "head" },
+            { name: "develop", kind: "github" },
           ],
           merge: true,
           subject: "Merge feature/search",
         }),
-        c(2, { refs: [{ name: "origin/feature/search", kind: "github" }], lane: 1 }),
+        c(2, { refs: [{ name: "feature/search", kind: "github" }], lane: 1 }),
         c(3, { refs: [{ name: "v1.0", kind: "tag" }] }),
       ],
       width: 2,
@@ -1193,8 +1193,9 @@ describe("Graph screen", () => {
     await showGraph(reading());
     expect(await screen.findByText("Merge feature/search")).toBeTruthy();
     expect(graphFn).toHaveBeenCalledWith("repo_graph", { path: "C:\\Sample\\app", limit: 300 });
-    expect(screen.getByTitle("Checked out here").textContent).toMatch(/HEAD/);
-    expect(screen.getByText("develop")).toBeTruthy();
+    // The checked-out branch shows its name, marked as checked out.
+    expect(screen.getByTitle("develop: checked out here").textContent).toMatch(/^develop/);
+    expect(screen.getByText("origin/develop")).toBeTruthy();
     expect(screen.getByText("origin/feature/search")).toBeTruthy();
     expect(screen.getByText("tag v1.0")).toBeTruthy();
     expect(screen.getByText("c0ffee1")).toBeTruthy();

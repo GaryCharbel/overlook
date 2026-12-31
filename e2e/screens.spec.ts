@@ -366,21 +366,20 @@ const SAMPLE_GRAPH = (() => {
         const refs =
           i === 0
             ? [
-                { name: "HEAD", kind: "head" },
-                { name: "develop", kind: "local" },
-                { name: "origin/develop", kind: "github" },
+                { name: "develop", kind: "head" },
+                { name: "develop", kind: "github" },
               ]
             : i === 1
               ? [
                   { name: "feature/date-picker", kind: "local" },
-                  { name: "origin/feature/date-picker", kind: "github" },
+                  { name: "feature/date-picker", kind: "github" },
                 ]
               : i === 8
-                ? [{ name: "origin/spike/icons", kind: "github" }]
+                ? [{ name: "spike/icons", kind: "github" }]
                 : i === 13
                   ? [
                       { name: "main", kind: "local" },
-                      { name: "origin/main", kind: "github" },
+                      { name: "main", kind: "github" },
                       { name: "v1.4", kind: "tag" },
                     ]
                   : i === 15

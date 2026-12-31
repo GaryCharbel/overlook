@@ -17,19 +17,25 @@ export function incomingLines(commits: GraphCommit[]): { to: number; color: numb
   );
 }
 
-/** The short name a ref shows, and which branch name it stands for. */
+/** The short name a ref shows, and which branch name it stands for. The
+ * reader sends GitHub branches by their name (`x`, shown as `origin/x`) and
+ * the checked-out branch as one `head` ref with its name (`HEAD` only when
+ * detached). */
 export function refView(r: GraphRef): { text: string; branch: string | null } {
   if (r.kind === "github") {
     const branch = r.name.replace(/^origin\//, "");
     return { text: `origin/${branch}`, branch };
   }
   if (r.kind === "local") return { text: r.name, branch: r.name };
-  if (r.kind === "head") return { text: r.name, branch: null };
+  if (r.kind === "head") {
+    return r.name === "HEAD" ? { text: "HEAD", branch: null } : { text: r.name, branch: r.name };
+  }
   return { text: r.name, branch: null };
 }
 
-/** The first commit (newest first) a branch name points at, on this PC or
- * on GitHub; -1 when it's not in the loaded commits. */
+/** The first commit (newest first) a branch name points at: this PC's copy
+ * (local or checked out) or GitHub's; -1 when it's not in the loaded
+ * commits. */
 export function rowOfBranch(commits: GraphCommit[], branch: string): number {
   return commits.findIndex((c) => c.refs.some((r) => refView(r).branch === branch));
 }

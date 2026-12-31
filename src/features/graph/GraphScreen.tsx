@@ -388,9 +388,18 @@ function CommitRow({
       <th scope="row" className="graph-commit">
         <span className="graph-line">
           {headRef && (
-            <span className="graph-ref graph-ref-head" title="Checked out here">
+            <span
+              className="graph-ref graph-ref-head"
+              title={
+                headRef.name === "HEAD"
+                  ? "Detached HEAD: checked out here, not on a branch"
+                  : `${headRef.name}: checked out here`
+              }
+            >
               {headRef.name}
-              <span className="visually-hidden"> (checked out)</span>
+              <span className="visually-hidden">
+                {headRef.name === "HEAD" ? " (detached, checked out)" : " (checked out)"}
+              </span>
             </span>
           )}
           {c.refs
