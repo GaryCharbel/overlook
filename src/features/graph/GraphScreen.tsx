@@ -2,7 +2,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { FolderSearch, GitGraph, RefreshCw, Settings2 } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { CoreError } from "../../api/core";
-import { GRAPH_PAGE, useRepoGraph, type GraphCommit, type GraphInfo } from "../../api/graph";
+import {
+  GRAPH_MAX,
+  GRAPH_PAGE,
+  useRepoGraph,
+  type GraphCommit,
+  type GraphInfo,
+} from "../../api/graph";
 import { useRepos } from "../../api/repos";
 import {
   Button,
@@ -12,6 +18,7 @@ import {
   LoadingRows,
   Mark,
   PageHeader,
+  Tooltip,
 } from "../../ui/components";
 import { plural } from "../../ui/hint";
 import { formatClock, formatDay, formatWhen } from "../../ui/time";
@@ -55,6 +62,8 @@ export function GraphScreen({
     setLimit(GRAPH_PAGE);
   }
   const graph = useRepoGraph(readPath, limit);
+  // The reader returns at most GRAPH_MAX commits: no "Show more" past it.
+  const atCap = limit >= GRAPH_MAX;
   const data: Extract<GraphInfo, { state: "ok" }> | undefined =
     graph.data?.state === "ok" && readPath === path ? graph.data : undefined;
   const commits = useMemo(() => data?.graph.commits ?? [], [data]);
@@ -184,7 +193,7 @@ export function GraphScreen({
                 status="unknown"
                 label={`${focusBranch} isn't in the newest ${plural(commits.length, "commit")}`}
               />
-              {data.graph.more && (
+              {data.graph.more && !atCap && (
                 <button
                   type="button"
                   className="link-button"
@@ -236,7 +245,16 @@ export function GraphScreen({
             </tbody>
           </table>
         </div>
-        {data.graph.more && (
+        {data.graph.more && atCap && (
+          <div className="graph-more">
+            <Tooltip content="Older history isn't drawn here. Use a terminal Git tool to see it.">
+              <span className="mark mark-quiet" tabIndex={0}>
+                Showing the newest {GRAPH_MAX} commits
+              </span>
+            </Tooltip>
+          </div>
+        )}
+        {data.graph.more && !atCap && (
           <div className="graph-more">
             <Button
               variant="secondary"
