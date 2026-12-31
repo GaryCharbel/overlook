@@ -402,6 +402,7 @@ const SAMPLE_GRAPH = (() => {
       more: true,
       unparsed: 0,
     },
+    fetched: { kind: "at", at: 1766990000 },
     readAt: 1767003600,
   };
 })();
@@ -772,6 +773,34 @@ test("keyboard: the Graph screen", async ({ page }) => {
   await expect(page.getByText("Merge feature/date-picker into develop")).toBeVisible();
   const reached = await tabThrough(page, 25);
   for (const name of ["Graph", "Refresh"]) expect(reached).toContain(name);
+});
+
+test("keyboard: graph rows are one tab stop and show the full subject", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "graph" });
+  await expect(page.getByText("Merge feature/date-picker into develop")).toBeVisible();
+  const first = page.locator(".graph-table tbody tr").first();
+  await first.focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  const third = page.locator(".graph-table tbody tr").nth(2);
+  await expect(third).toBeFocused();
+  await expect(page.getByRole("tooltip")).toBeVisible();
+  // Tab leaves the table in one press.
+  await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => !!document.activeElement?.closest(".graph-table tbody"))).toBe(
+    false,
+  );
+  await page.keyboard.press("Shift+Tab");
+  await expect(third).toBeFocused();
+  await expect(page.locator(".page-meta")).toContainText("GitHub as of");
+  await expectNoOverflow(page);
+  // The picture: the second commit focused, with the header in view.
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowDown");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(page.getByRole("tooltip")).toBeVisible();
+  await page.waitForTimeout(400);
+  await page.screenshot(shot("graph-keyboard"));
 });
 
 test("folders: empty state", async ({ page }) => {

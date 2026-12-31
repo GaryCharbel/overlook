@@ -1180,6 +1180,7 @@ describe("Graph screen", () => {
       more,
       unparsed: 0,
     },
+    fetched: { kind: "at", at: 1767000000 },
     readAt: 1767003600,
   });
   const showGraph = async (reply: object) => {
@@ -1200,6 +1201,50 @@ describe("Graph screen", () => {
     expect(screen.getByText("tag v1.0")).toBeTruthy();
     expect(screen.getByText("c0ffee1")).toBeTruthy();
     expect(document.querySelector(".page-meta")?.textContent).toMatch(/3 commits, newest first/);
+  });
+
+  it("says how old the GitHub copies are (issue #62)", async () => {
+    await showGraph(reading());
+    await screen.findByText("Merge feature/search");
+    expect(document.querySelector(".page-meta")?.textContent).toMatch(/GitHub as of /);
+    cleanup();
+    await showGraph({ ...reading(), fetched: { kind: "never" } });
+    expect(await screen.findByText("Never fetched")).toBeTruthy();
+    cleanup();
+    await showGraph({ ...reading(), fetched: { kind: "unknown" } });
+    expect(await screen.findByText("Last fetch unknown")).toBeTruthy();
+  });
+
+  it("is one tab stop; arrows move between commits and show the full subject (issue #64)", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    await showGraph(reading());
+    await screen.findByText("Merge feature/search");
+    const rows = () => [...document.querySelectorAll<HTMLElement>(".graph-table tbody tr")];
+    expect(rows().map((r) => r.tabIndex)).toEqual([0, -1, -1]);
+    rows()[0]!.focus();
+    // The focused commit's full subject shows in a tooltip.
+    const tip = (await screen.findByRole("tooltip")).textContent;
+    expect(tip).toContain("Merge feature/search");
+    // Labels cut short in the row are spelled out too.
+    expect(tip).toContain("develop (checked out) · origin/develop");
+    fireEvent.keyDown(rows()[0]!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(rows()[1]);
+    expect(rows().map((r) => r.tabIndex)).toEqual([-1, 0, -1]);
+    expect((await screen.findByRole("tooltip")).textContent).toContain("Commit 2");
+    fireEvent.keyDown(rows()[1]!, { key: "End" });
+    expect(document.activeElement).toBe(rows()[2]);
+    fireEvent.keyDown(rows()[2]!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(rows()[2]);
+    fireEvent.keyDown(rows()[2]!, { key: "Home" });
+    expect(document.activeElement).toBe(rows()[0]);
+    fireEvent.keyDown(rows()[0]!, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(rows()[0]);
+    // Leaving the table hides it; Tab comes back to the last row visited.
+    fireEvent.keyDown(rows()[0]!, { key: "PageDown" });
+    expect(document.activeElement).toBe(rows()[2]);
+    (screen.getByRole("button", { name: "Refresh" }) as HTMLElement).focus();
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    expect(rows().map((r) => r.tabIndex)).toEqual([-1, -1, 0]);
   });
 
   it("shows 300 more on request, keeping the list meanwhile", async () => {

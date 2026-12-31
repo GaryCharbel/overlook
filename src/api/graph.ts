@@ -1,4 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import type { Fetched } from "./branches";
 import { call } from "./core";
 
 /** Mirrors the `repo_graph` reply in Rust. */
@@ -45,6 +46,8 @@ export type GraphInfo =
         /** Lines from Git that couldn't be read. */
         unparsed: number;
       };
+      /** The GitHub copies (`origin/…` labels) are as of this. */
+      fetched: Fetched;
       /** Unix seconds of this reading. */
       readAt: number;
     }

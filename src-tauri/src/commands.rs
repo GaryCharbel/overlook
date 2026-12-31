@@ -15,11 +15,12 @@ use crate::core::github::{GithubRepo, PrSummary};
 use crate::core::graph::Graph;
 use crate::core::pulls::{PullRequest, is_pull_url};
 use crate::core::status::{Head, Upstream};
-use crate::sources::branches::{BranchesReading, Fetched, MergedPrs, read_repo_branches};
+use crate::sources::branches::{BranchesReading, MergedPrs, read_repo_branches};
 use crate::sources::discovery::scan_folders;
 use crate::sources::fetch::{FETCH_TIMEOUT, FetchOutcome, fetch_repo};
 use crate::sources::github::{GithubReading, read_github_all};
 use crate::sources::graph::{GraphReading, read_graph};
+use crate::sources::last_fetch::{Fetched, last_fetched};
 use crate::sources::runner::Runner;
 use crate::sources::settings::{
     FolderState, Settings, SettingsError, SettingsStore, folder_states,
@@ -612,6 +613,8 @@ pub async fn repo_fetch(
 pub enum GraphInfo {
     Ok {
         graph: Graph,
+        /// The GitHub copies (`origin/…` labels) are as of this.
+        fetched: Fetched,
         /// Unix seconds of this reading.
         read_at: u64,
     },
@@ -656,6 +659,7 @@ pub async fn repo_graph(
         Ok(match read_graph(runner.as_ref(), &real, limit) {
             GraphReading::Ok(graph) => GraphInfo::Ok {
                 graph,
+                fetched: last_fetched(runner.as_ref(), &real),
                 read_at: now_unix(),
             },
             GraphReading::Failed { title, action } => GraphInfo::Failed { title, action },
@@ -679,11 +683,13 @@ mod tests {
                 more: false,
                 unparsed: 0,
             },
+            fetched: Fetched::Unknown,
             read_at: 7,
         };
         let v = serde_json::to_value(&reply).unwrap();
         assert_eq!(v["state"], "ok");
         assert_eq!(v["readAt"], 7);
+        assert_eq!(v["fetched"], serde_json::json!({"kind": "unknown"}));
         assert_eq!(v["graph"]["more"], false);
         assert_eq!(v["graph"]["unparsed"], 0);
         let v = serde_json::to_value(GraphInfo::Failed {

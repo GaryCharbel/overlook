@@ -1,5 +1,6 @@
-import type { Branch, Bases, Merged, VsGithub } from "../../api/branches";
+import type { Branch, Bases, Fetched, Merged, VsGithub } from "../../api/branches";
 import type { Status } from "../../ui/components";
+import { formatWhen } from "../../ui/time";
 
 /** A label for a table cell: text, optional tooltip, and its status (none =
  * a quiet fact). Status is never colour alone: the screen adds an icon. */
@@ -7,6 +8,16 @@ export interface Label {
   text: string;
   tip?: string;
   status?: Status;
+}
+
+/** How old the GitHub copies (`origin/…`) are, for a screen's header
+ * (Branches and Graph). */
+export function fetchedText(f: Fetched): string {
+  return f.kind === "at"
+    ? `GitHub as of ${formatWhen(f.at)}`
+    : f.kind === "never"
+      ? "Never fetched"
+      : "Last fetch unknown";
 }
 
 const folderName = (path: string) =>
