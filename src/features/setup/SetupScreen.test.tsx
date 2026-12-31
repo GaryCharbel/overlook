@@ -973,6 +973,7 @@ describe("Branches screen", () => {
       bases,
       unparsed: 0,
       githubKnown: true,
+      preferredMissing: null,
       branches: [
         branch({ name: "develop", merged: { kind: "base" }, current: true, vsWorking: null }),
         branch({ name: "feature/search", vsGithub: { kind: "tracking", ahead: 2, behind: 0 } }),
@@ -995,6 +996,7 @@ describe("Branches screen", () => {
     },
     fetched: { kind: "at", at: 1767000000 },
     mergedPrs: { state: "read", complete: true },
+    workingChoice: null,
     readAt: 1767003600,
     ...over,
   });
@@ -1124,6 +1126,79 @@ describe("Branches screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fetch" }));
     expect(await screen.findByText("Couldn't reach GitHub")).toBeTruthy();
     expect(screen.getByText(/press Fetch again/)).toBeTruthy();
+  });
+
+  it("compares with the branch chosen in Compared with, saved per repository", async () => {
+    await showBranches(reading());
+    await screen.findByRole("rowheader", { name: /^feature\/search/ });
+    const picker = screen.getByRole("combobox", { name: "Compared with" }) as HTMLSelectElement;
+    expect(picker.value).toBe("");
+    expect(within(picker).getByRole("option", { name: "Default (develop)" })).toBeTruthy();
+    // Every branch once, wherever it lives.
+    expect(
+      within(picker)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Default (develop)", "develop", "feat/squashed", "feature/search", "fix/merged"]);
+    invoke.mockResolvedValue(null);
+    branchesFn.mockResolvedValue(
+      reading({
+        workingChoice: "feature/search",
+        list: {
+          ...reading().list,
+          bases: {
+            ...bases,
+            workingName: "feature/search",
+            workingRef: "refs/remotes/origin/feature/search",
+          },
+        },
+      }),
+    );
+    const calls = branchesFn.mock.calls.length;
+    fireEvent.change(picker, { target: { value: "feature/search" } });
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("repo_set_working_branch", {
+        path: "C:\\Sample\\app",
+        branch: "feature/search",
+      }),
+    );
+    await waitFor(() => expect(branchesFn.mock.calls.length).toBeGreaterThan(calls));
+    await waitFor(() =>
+      expect(document.querySelector(".page-meta")?.textContent).toMatch(
+        /compared with feature\/search/,
+      ),
+    );
+    expect(
+      (screen.getByRole("combobox", { name: "Compared with" }) as HTMLSelectElement).value,
+    ).toBe("feature/search");
+    // Default goes back to develop / main.
+    fireEvent.change(screen.getByRole("combobox", { name: "Compared with" }), {
+      target: { value: "" },
+    });
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("repo_set_working_branch", {
+        path: "C:\\Sample\\app",
+        branch: null,
+      }),
+    );
+  });
+
+  it("says when the chosen branch is gone, and when a choice couldn't be saved", async () => {
+    await showBranches(
+      reading({ workingChoice: "next", list: { ...reading().list, preferredMissing: "next" } }),
+    );
+    expect(
+      await screen.findByText(/next isn't there any more, so branches are compared with develop/),
+    ).toBeTruthy();
+    const picker = screen.getByRole("combobox", { name: "Compared with" }) as HTMLSelectElement;
+    expect(picker.value).toBe("");
+    invoke.mockRejectedValue({
+      title: 'This repository has no branch called "fix/merged"',
+      action: "It may have been deleted or pruned. Press F5, then choose again.",
+    });
+    fireEvent.change(picker, { target: { value: "fix/merged" } });
+    expect(await screen.findByText(/has no branch called/)).toBeTruthy();
+    expect(screen.getByText(/Press F5, then choose again/)).toBeTruthy();
   });
 
   it("shows why a repository's branches couldn't be read", async () => {

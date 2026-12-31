@@ -63,7 +63,13 @@ export type BranchesInfo =
         unparsed: number;
         /** Any GitHub (origin) branch is known. */
         githubKnown: boolean;
+        /** The working branch chosen for this repository, when it isn't
+         * there any more (the default is used instead). */
+        preferredMissing: string | null;
       };
+      /** The working branch chosen for this repository (saved in Overlook's
+       * settings), or null for the default: develop, else the default branch. */
+      workingChoice: string | null;
       /** The GitHub side is as of this. */
       fetched: Fetched;
       mergedPrs: MergedPrsInfo;
@@ -97,4 +103,11 @@ export type FetchInfo = { state: "done" } | { state: "failed"; title: string; ac
  * downloaded objects. */
 export function fetchRepo(path: string) {
   return call<FetchInfo>("repo_fetch", { path });
+}
+
+/** Remembers the branch this repository's branches are compared with, in
+ * Overlook's own settings file (never in the repository). null goes back to
+ * the default. Refused unless the branch exists in the repository. */
+export function setWorkingBranch(path: string, branch: string | null) {
+  return call<null>("repo_set_working_branch", { path, branch });
 }

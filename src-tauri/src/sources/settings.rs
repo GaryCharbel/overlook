@@ -1,6 +1,8 @@
-//! Overlook's own settings file: the folders it looks in. The only file
-//! Overlook writes, and never inside a repository.
+//! Overlook's own settings file: the folders it looks in, and the working
+//! branch chosen for a repository. The only file Overlook writes, and never
+//! inside a repository.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -14,6 +16,31 @@ use crate::core::folders::{self, FolderError};
 pub struct Settings {
     #[serde(default)]
     pub folders: Vec<PathBuf>,
+    /// The branch Branches compares with, per repository: its folder (as
+    /// resolved on disk) to a branch's short name. A repository not listed
+    /// uses develop, else its default branch.
+    #[serde(
+        default,
+        rename = "workingBranch",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub working_branch: BTreeMap<String, String>,
+}
+
+/// Windows folder names ignore case.
+fn same_key(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+impl Settings {
+    /// The working branch chosen for the repository in `repo`, if any.
+    pub fn working_branch_for(&self, repo: &Path) -> Option<&str> {
+        let key = repo.to_string_lossy();
+        self.working_branch
+            .iter()
+            .find(|(k, _)| same_key(k, &key))
+            .map(|(_, v)| v.as_str())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +70,7 @@ impl SettingsError {
             SettingsError::Broken { path, detail } => (
                 format!("Overlook couldn't read its settings file ({detail})"),
                 format!(
-                    "It only holds your folder list. Delete {} and press Try again to start over.",
+                    "It only holds your folder list and the branch chosen for each repository's comparison. Delete {} and press Try again to start over.",
                     path.display()
                 ),
             ),
@@ -134,15 +161,44 @@ impl SettingsStore {
         Ok(())
     }
 
+    /// Reads, changes and writes the file under the lock, so an update never
+    /// loses another one (or the parts it doesn't touch).
+    fn modify(
+        &self,
+        change: impl FnOnce(&mut Settings) -> Result<(), SettingsError>,
+    ) -> Result<Settings, SettingsError> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut settings = self.read()?;
+        change(&mut settings)?;
+        self.write(&settings)?;
+        Ok(settings)
+    }
+
     fn update(
         &self,
         change: impl FnOnce(&[PathBuf]) -> Result<Vec<PathBuf>, SettingsError>,
     ) -> Result<Settings, SettingsError> {
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut settings = self.read()?;
-        settings.folders = change(&settings.folders)?;
-        self.write(&settings)?;
-        Ok(settings)
+        self.modify(|s| {
+            s.folders = change(&s.folders)?;
+            Ok(())
+        })
+    }
+
+    /// Remembers the working branch for the repository in `repo` (None goes
+    /// back to the default). The caller checks that the branch exists.
+    pub fn set_working_branch(
+        &self,
+        repo: &Path,
+        branch: Option<&str>,
+    ) -> Result<Settings, SettingsError> {
+        let key = repo.to_string_lossy().into_owned();
+        self.modify(|s| {
+            s.working_branch.retain(|k, _| !same_key(k, &key));
+            if let Some(b) = branch {
+                s.working_branch.insert(key, b.to_string());
+            }
+            Ok(())
+        })
     }
 
     /// Adds a folder; also returns the folders it replaced (ones inside it).

@@ -145,3 +145,54 @@ fn a_name_that_cannot_be_saved_is_an_error_not_a_crash() {
     assert!(matches!(err, SettingsError::Unwritable { .. }), "{err:?}");
     assert!(store.load().unwrap().folders.is_empty(), "nothing saved");
 }
+
+#[test]
+fn a_working_branch_survives_a_restart_and_folder_changes() {
+    let (dir, store) = store();
+    let repo = dir.path().join("Repo");
+    store.add_folder(dir.path()).unwrap();
+    store.set_working_branch(&repo, Some("next")).unwrap();
+    // A folder change keeps it (every update rewrites the whole file).
+    store.add_folder(&dir.path().join("..").join("other")).ok();
+    let again = SettingsStore::new(store.path().to_path_buf());
+    let s = again.load().unwrap();
+    assert_eq!(s.working_branch_for(&repo), Some("next"));
+    // Windows folder names ignore case.
+    let upper = PathBuf::from(repo.to_string_lossy().to_uppercase());
+    assert_eq!(s.working_branch_for(&upper), Some("next"));
+    // Choosing again under another spelling replaces it, not adds one.
+    again.set_working_branch(&upper, Some("main")).unwrap();
+    let s = again.load().unwrap();
+    assert_eq!(s.working_branch.len(), 1);
+    assert_eq!(s.working_branch_for(&repo), Some("main"));
+    // None goes back to the default.
+    again.set_working_branch(&repo, None).unwrap();
+    let s = again.load().unwrap();
+    assert_eq!(s.working_branch_for(&repo), None);
+    assert!(s.working_branch.is_empty());
+    assert!(!s.folders.is_empty(), "folders kept");
+}
+
+#[test]
+fn an_older_settings_file_without_choices_still_reads() {
+    let (_dir, store) = store();
+    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    fs::write(store.path(), r#"{"folders":["C:\\x"]}"#).unwrap();
+    let s = store.load().unwrap();
+    assert_eq!(s.folders, vec![PathBuf::from(r"C:\x")]);
+    assert!(s.working_branch.is_empty());
+}
+
+#[test]
+fn a_broken_file_is_not_overwritten_by_a_working_branch_choice() {
+    let (_dir, store) = store();
+    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    fs::write(store.path(), "{ not json").unwrap();
+    let err = store
+        .set_working_branch(&PathBuf::from(r"C:\x"), Some("main"))
+        .unwrap_err();
+    let (title, action) = err.message();
+    assert!(title.contains("couldn't read its settings file"), "{title}");
+    assert!(action.contains("settings.json"), "{action}");
+    assert_eq!(fs::read_to_string(store.path()).unwrap(), "{ not json");
+}

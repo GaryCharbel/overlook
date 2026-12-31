@@ -14,6 +14,7 @@ fn main() {
             "repo_branches",
             "repo_fetch",
             "repo_graph",
+            "repo_set_working_branch",
         ]),
     ))
     .expect("tauri build script failed");

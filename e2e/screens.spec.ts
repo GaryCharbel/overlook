@@ -219,6 +219,7 @@ const SAMPLE_BRANCHES = (() => {
       },
       unparsed: 0,
       githubKnown: true,
+      preferredMissing: null,
       branches: [
         b({
           name: "develop",
@@ -294,6 +295,7 @@ const SAMPLE_BRANCHES = (() => {
     },
     fetched: { kind: "at", at: 1766990000 },
     mergedPrs: { state: "read", complete: true },
+    workingChoice: null,
     readAt: 1767000000,
   };
 })();
@@ -701,6 +703,7 @@ test("branches: one line per branch, dark", async ({ page }) => {
   await open(page, { ok: ALL_GOOD }, { screen: "branches" });
   await expect(page.getByText("Merged (PR #44)")).toBeVisible();
   await expect(page.getByText("design-system-icons (missing)")).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Compared with" })).toBeVisible();
   await expectNoOverflow(page);
   await page.screenshot(shot("branches-dark"));
 });
