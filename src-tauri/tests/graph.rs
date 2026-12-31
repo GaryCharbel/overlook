@@ -276,18 +276,14 @@ fn a_head_that_isnt_a_commit_draws_the_branches() {
         format!("{}\n", tree.trim()),
     )
     .unwrap();
+    // Must read (review of PR #59): a failure here would mean a non-commit
+    // HEAD reached `git log`.
     match read_graph(&runner(), dir.path(), 300) {
         GraphReading::Ok(g) => {
             let subjects: Vec<&str> = g.commits.iter().map(|c| c.subject.as_str()).collect();
             assert!(subjects.contains(&"on main"), "{subjects:?}");
         }
-        // Git may refuse the repository outright; then it must say what to do.
-        GraphReading::Failed { title, action } => {
-            assert!(
-                !title.is_empty() && action.contains("F5"),
-                "{title}: {action}"
-            );
-        }
+        other => panic!("expected the branches to be drawn: {other:?}"),
     }
 }
 
