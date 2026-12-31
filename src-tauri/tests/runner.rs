@@ -302,7 +302,7 @@ fn git_log_never_runs_a_signature_verifier_from_repository_config() {
         setup_git(&repo, &["config", key, value]);
     }
 
-    let args = overlook_lib::core::graph::log_args(10, true);
+    let args = overlook_lib::core::graph::log_args(10, None);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = SystemRunner::default()
         .run(Tool::Git, Some(&repo), &args)
