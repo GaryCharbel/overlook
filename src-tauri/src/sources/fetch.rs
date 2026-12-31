@@ -1,13 +1,20 @@
 //! The Fetch button: `git fetch --quiet --prune --no-tags
-//! --no-auto-maintenance --no-recurse-submodules --refmap= origin
-//! +refs/heads/*:refs/remotes/origin/*` (`core::policy::FETCH_ARGS`) for one
-//! repository. The only command Overlook runs that updates anything
-//! (decision 13): it writes only `refs/remotes/origin/*`, plus FETCH_HEAD
-//! and the downloaded objects. No local branches, tags or submodules.
+//! --no-auto-maintenance --no-recurse-submodules --refmap=
+//! --upload-pack=git-upload-pack origin +refs/heads/*:refs/remotes/origin/*`
+//! (`core::policy::FETCH_ARGS`) for one repository. The only command
+//! Overlook runs that updates anything (decision 13): it writes only
+//! `refs/remotes/origin/*`, plus FETCH_HEAD and the downloaded objects. No
+//! local branches, tags or submodules.
+//!
+//! Decision 15: the repository's own settings can't make it start a program
+//! or prompt. It runs with the settings `core::fetch` builds from the user's
+//! own (system and global) Git config: SSH in batch mode, and only the
+//! user's credential helpers.
 
 use std::path::Path;
 use std::time::Duration;
 
+use crate::core::fetch::{USER_CONFIG_READ, fetch_settings, parse_user_config};
 use crate::core::policy::{FETCH_ARGS, Tool};
 use crate::core::text::first_line;
 use crate::sources::runner::{RunError, Runner};
@@ -41,6 +48,8 @@ fn lock_path(stderr: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+const SSH_ACTION: &str = "Run `git fetch origin` in a terminal once to accept the host key or unlock your key, then press Fetch.";
+
 /// What a failed fetch's error output means.
 pub fn classify_fetch_error(stderr: &str) -> FetchOutcome {
     let e = stderr.to_ascii_lowercase();
@@ -59,10 +68,15 @@ pub fn classify_fetch_error(stderr: &str) -> FetchOutcome {
             "The origin address doesn't point to a repository",
             "Run `git remote -v` in this folder to check where origin points, then press Fetch.",
         )
+    } else if e.contains("host key verification failed") {
+        // SSH runs in batch mode (decision 15): it can't ask to trust a host.
+        failed("SSH doesn't know this server's host key yet", SSH_ACTION)
+    } else if e.contains("permission denied (publickey") {
+        // Or a key with a passphrase: batch mode can't ask for it.
+        failed("The server didn't accept this PC's SSH key", SSH_ACTION)
     } else if e.contains("authentication failed")
         || e.contains("could not read username")
         || e.contains("terminal prompts disabled")
-        || e.contains("permission denied (publickey)")
     {
         failed(
             "GitHub didn't accept this PC's sign-in for this repository",
@@ -112,23 +126,46 @@ pub fn fetch_repo(runner: &dyn Runner, repo: &Path) -> FetchOutcome {
             "It may have been moved or deleted. Press F5 to update the list.",
         );
     }
-    let mut args = vec!["fetch"];
+    // The user's own credential helpers and SSH command (exit 1: none set).
+    let config = match runner.run(Tool::Git, Some(repo), USER_CONFIG_READ) {
+        Ok(out) if out.success() || out.code == Some(1) => parse_user_config(&out.stdout),
+        Ok(out) => {
+            return failed(
+                format!(
+                    "Couldn't read your Git settings: {}",
+                    first_line(&out.stderr, 140)
+                ),
+                "Run `git config --list --show-origin` in this folder to find the broken setting, fix it, then press Fetch.",
+            );
+        }
+        Err(e) => return run_failed(e),
+    };
+    let settings = fetch_settings(&config);
+    let mut args: Vec<&str> = settings.iter().map(String::as_str).collect();
+    args.push("fetch");
     args.extend_from_slice(FETCH_ARGS);
     match runner.run(Tool::Git, Some(repo), &args) {
         Ok(out) if out.success() => FetchOutcome::Done,
         Ok(out) => classify_fetch_error(&out.stderr),
-        Err(RunError::NotInstalled(_)) => failed(
+        Err(e) => run_failed(e),
+    }
+}
+
+/// Git couldn't be run, or was stopped.
+fn run_failed(e: RunError) -> FetchOutcome {
+    match e {
+        RunError::NotInstalled(_) => failed(
             "Git isn't installed or isn't on PATH",
             "Install Git for Windows from git-scm.com, then press Fetch.",
         ),
-        Err(RunError::TimedOut { after, .. }) => failed(
+        RunError::TimedOut { after, .. } => failed(
             format!(
                 "The fetch took longer than {} s and was stopped",
                 after.as_secs()
             ),
             "Check your connection and press Fetch again. If Git later says a .lock file exists, delete that file in the repository's .git folder.",
         ),
-        Err(e) => failed(
+        e => failed(
             format!("Git couldn't fetch ({e})"),
             "Press Fetch again. If it keeps happening, restart Overlook.",
         ),
@@ -169,7 +206,13 @@ mod tests {
             )
             .contains("sign-in")
         );
-        assert!(title("git@github.com: Permission denied (publickey).").contains("sign-in"));
+        let (t, a) = both("git@github.com: Permission denied (publickey).");
+        assert!(t.contains("SSH key"), "{t}");
+        assert!(a.contains("unlock your key"), "{a}");
+        let (t, a) =
+            both("Host key verification failed.\nfatal: Could not read from remote repository.");
+        assert!(t.contains("host key"), "{t}");
+        assert!(a.contains("accept the host key"), "{a}");
         assert!(
             title("error: unable to write file .git/FETCH_HEAD: Permission denied")
                 .contains("didn't let Git write")
