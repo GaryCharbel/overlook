@@ -37,14 +37,15 @@ pub const PALETTE: u8 = 8;
 /// topologically ordered, decorations as full ref names, newest `limit`
 /// commits. ("Show more" asks again with a larger limit.)
 ///
-/// `include_head`: also draw what HEAD reaches, so commits made on a
-/// detached HEAD (or mid-rebase) aren't missing. Pass it only when HEAD
-/// resolves to a commit (`git log HEAD` fails in a repository with no
-/// commits yet).
+/// `head`: HEAD's commit hash, to also draw what HEAD reaches, so commits
+/// made on a detached HEAD (or mid-rebase) aren't missing. A hash, never
+/// the word `HEAD`: a top-level file or folder named `head` (any case on
+/// Windows) would make `git log … HEAD` ambiguous and fail. None when HEAD
+/// doesn't resolve to a commit (a repository with no commits yet).
 ///
 /// The labels are pinned with `--decorate-refs`, so a repository's own
 /// `log.excludeDecoration` can't hide its GitHub branches or tags.
-pub fn log_args(limit: usize, include_head: bool) -> Vec<String> {
+pub fn log_args(limit: usize, head: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = vec![
         "log".into(),
         "--branches".into(),
@@ -58,8 +59,8 @@ pub fn log_args(limit: usize, include_head: bool) -> Vec<String> {
         format!("--format={LOG_FORMAT}"),
         format!("--max-count={limit}"),
     ];
-    if include_head {
-        args.push("HEAD".into());
+    if let Some(oid) = head {
+        args.push(oid.to_string());
     }
     args
 }
@@ -483,11 +484,14 @@ mod tests {
     #[test]
     fn policy_accepts_the_log_arguments() {
         for limit in [300, 600, 1] {
-            for head in [false, true] {
+            let oid = "0123456789abcdef0123456789abcdef01234567";
+            for head in [None, Some(oid)] {
                 let args = log_args(limit, head);
                 let refs: Vec<&str> = args.iter().map(String::as_str).collect();
                 assert!(policy::check(Tool::Git, &refs).is_ok(), "{refs:?}");
-                assert_eq!(args.last().map(String::as_str) == Some("HEAD"), head);
+                // HEAD's commit, never the word HEAD (ambiguous with a file).
+                assert_eq!(args.last().map(String::as_str) == Some(oid), head.is_some());
+                assert!(!args.iter().any(|a| a == "HEAD"));
             }
         }
     }

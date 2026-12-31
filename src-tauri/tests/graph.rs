@@ -55,14 +55,20 @@ fn ok(reading: GraphReading) -> overlook_lib::core::graph::Graph {
 
 #[test]
 fn policy_accepts_what_the_reader_runs() {
-    for include_head in [true, false] {
-        let args = log_args(300, include_head);
+    let oid = "0123456789abcdef0123456789abcdef01234567";
+    for head in [Some(oid), None] {
+        let args = log_args(300, head);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         assert!(policy::check(Tool::Git, &args).is_ok(), "{args:?}");
     }
-    let args = log_args(300, true);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    assert!(policy::check(Tool::Git, &args).is_ok());
+    // What the reader asks to find HEAD's commit.
+    assert!(
+        policy::check(
+            Tool::Git,
+            &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -207,4 +213,92 @@ fn a_missing_folder_says_so() {
         GraphReading::Failed { title, .. } => assert!(title.contains("isn't there"), "{title}"),
         GraphReading::Ok(_) => panic!("missing folder"),
     }
+}
+
+/// Review finding on PR #59: a top-level `head` file or folder (any case on
+/// Windows) made `git log … HEAD` ambiguous, so every read failed.
+#[test]
+fn a_top_level_head_file_or_folder_doesnt_break_the_graph() {
+    for make in ["folder", "file"] {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q", "-b", "main"]);
+        commit(dir.path(), "first");
+        if make == "folder" {
+            std::fs::create_dir(dir.path().join("Head")).unwrap();
+            std::fs::write(dir.path().join("Head").join("partial.html"), "x").unwrap();
+        } else {
+            std::fs::write(dir.path().join("head"), "x").unwrap();
+        }
+        git(dir.path(), &["switch", "-q", "--detach"]);
+        commit(dir.path(), "detached work");
+        let g = ok(read_graph(&runner(), dir.path(), 300));
+        let subjects: Vec<&str> = g.commits.iter().map(|c| c.subject.as_str()).collect();
+        assert!(subjects.contains(&"detached work"), "{make}: {subjects:?}");
+        // HEAD is still labelled.
+        assert!(
+            g.commits[0].refs.iter().any(|r| r.kind == RefKind::Head),
+            "{make}: {:?}",
+            g.commits[0].refs
+        );
+    }
+}
+
+#[test]
+fn an_unborn_head_still_draws_the_other_branches() {
+    let dir = tempfile::tempdir().unwrap();
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    commit(dir.path(), "on main");
+    // A new branch with no commits yet, checked out.
+    git(dir.path(), &["switch", "-q", "--orphan", "fresh"]);
+    let g = ok(read_graph(&runner(), dir.path(), 300));
+    let subjects: Vec<&str> = g.commits.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, vec!["on main"]);
+}
+
+#[test]
+fn a_head_that_isnt_a_commit_draws_the_branches() {
+    let dir = tempfile::tempdir().unwrap();
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    commit(dir.path(), "on main");
+    // HEAD pointing at a tree object (only a hand-edited repository does
+    // this): `HEAD^{commit}` refuses it, so only the branches are drawn.
+    let tree = String::from_utf8(
+        Command::new("git")
+            .args(["rev-parse", "HEAD^{tree}"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join(".git").join("HEAD"),
+        format!("{}\n", tree.trim()),
+    )
+    .unwrap();
+    match read_graph(&runner(), dir.path(), 300) {
+        GraphReading::Ok(g) => {
+            let subjects: Vec<&str> = g.commits.iter().map(|c| c.subject.as_str()).collect();
+            assert!(subjects.contains(&"on main"), "{subjects:?}");
+        }
+        // Git may refuse the repository outright; then it must say what to do.
+        GraphReading::Failed { title, action } => {
+            assert!(
+                !title.is_empty() && action.contains("F5"),
+                "{title}: {action}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_path_with_spaces_and_other_alphabets_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("my repos é ü 日本");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    commit(&repo, "first");
+    commit(&repo, "second");
+    let g = ok(read_graph(&runner(), &repo, 300));
+    assert_eq!(g.commits.len(), 2);
 }

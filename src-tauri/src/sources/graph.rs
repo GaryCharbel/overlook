@@ -26,13 +26,21 @@ fn failed(title: impl Into<String>, action: impl Into<String>) -> GraphReading {
     }
 }
 
-fn empty() -> Graph {
-    Graph {
-        commits: Vec::new(),
-        width: 0,
-        more: false,
-        unparsed: 0,
-    }
+const TIMED_OUT_ACTION: &str = "It may be very large or on a slow drive. Press F5 to try again; if it keeps happening, view this history in a terminal Git tool.";
+
+fn timed_out(after: std::time::Duration) -> GraphReading {
+    failed(
+        format!(
+            "Git took longer than {} s to read the history",
+            after.as_secs()
+        ),
+        TIMED_OUT_ACTION,
+    )
+}
+
+/// A full commit hash (SHA-1 or SHA-256), as `rev-parse` prints it.
+fn is_commit_hash(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Reads the newest `limit` commits of `repo`. `repo` is already inside the
@@ -45,16 +53,31 @@ pub fn read_graph(runner: &dyn Runner, repo: &Path, limit: usize) -> GraphReadin
         );
     }
     // HEAD is drawn too (work committed on a detached HEAD belongs to no
-    // branch), but only when it resolves to a commit: in an empty
-    // repository `git log HEAD` would fail.
-    let has_head = runner
-        .run(
-            Tool::Git,
-            Some(repo),
-            &["rev-parse", "--verify", "--quiet", "HEAD"],
-        )
-        .is_ok_and(|o| o.success());
-    let args = log_args(limit, has_head);
+    // branch), by its commit hash: the word HEAD would be ambiguous with a
+    // top-level file or folder named `head`, and the hash can't change
+    // between the two calls. No commit (an empty repository, or HEAD naming
+    // something that isn't a commit): only the branches are drawn.
+    let head = match runner.run(
+        Tool::Git,
+        Some(repo),
+        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+    ) {
+        Ok(out) if out.success() => {
+            let oid = out.stdout.trim().to_string();
+            is_commit_hash(&oid).then_some(oid)
+        }
+        Ok(_) => None,
+        // Don't spend a second time limit on `git log` after the first.
+        Err(RunError::TimedOut { after, .. }) => return timed_out(after),
+        Err(RunError::NotInstalled(_)) => {
+            return failed(
+                "Git isn't installed or isn't on PATH",
+                "Install Git for Windows from git-scm.com, then press F5.",
+            );
+        }
+        Err(_) => None,
+    };
+    let args = log_args(limit, head.as_deref());
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = match runner.run(Tool::Git, Some(repo), &args) {
         Ok(out) => out,
@@ -64,15 +87,7 @@ pub fn read_graph(runner: &dyn Runner, repo: &Path, limit: usize) -> GraphReadin
                 "Install Git for Windows from git-scm.com, then press F5.",
             );
         }
-        Err(RunError::TimedOut { after, .. }) => {
-            return failed(
-                format!(
-                    "Git took longer than {} s to read the history",
-                    after.as_secs()
-                ),
-                "It may be very large or on a slow drive. Press F5 to try again.",
-            );
-        }
+        Err(RunError::TimedOut { after, .. }) => return timed_out(after),
         Err(e) => {
             return failed(
                 format!("Git couldn't read the history ({e})"),
@@ -81,11 +96,9 @@ pub fn read_graph(runner: &dyn Runner, repo: &Path, limit: usize) -> GraphReadin
         }
     };
     if !out.success() {
+        // A repository with no commits yet isn't a failure: `git log
+        // --branches --remotes` prints nothing and succeeds (tested).
         let err = out.stderr.to_ascii_lowercase();
-        // A repository with no commits yet: nothing to draw, not a failure.
-        if err.contains("does not have any commits yet") || err.contains("bad default revision") {
-            return GraphReading::Ok(empty());
-        }
         if err.contains("dubious ownership") {
             return failed(
                 "Git won't read this repository because another Windows user owns the folder",
@@ -102,6 +115,7 @@ pub fn read_graph(runner: &dyn Runner, repo: &Path, limit: usize) -> GraphReadin
     }
     match build_graph(&out.stdout, limit) {
         Ok(graph) => GraphReading::Ok(graph),
+        // A guard: unreadable lines are counted, not errors, today.
         Err(detail) => failed(
             format!("Overlook couldn't understand Git's history ({detail})"),
             "Run `git log` in this folder to see what's wrong, then press F5.",
