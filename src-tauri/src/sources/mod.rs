@@ -2,6 +2,7 @@ pub mod branches;
 pub mod discovery;
 pub mod fetch;
 pub mod github;
+pub mod graph;
 #[cfg(windows)]
 mod job;
 pub mod pool;

@@ -12,12 +12,14 @@ use tauri_plugin_dialog::DialogExt;
 use crate::core::branches::BranchList;
 use crate::core::discovery::RepoKind;
 use crate::core::github::{GithubRepo, PrSummary};
+use crate::core::graph::Graph;
 use crate::core::pulls::{PullRequest, is_pull_url};
 use crate::core::status::{Head, Upstream};
 use crate::sources::branches::{BranchesReading, Fetched, MergedPrs, read_repo_branches};
 use crate::sources::discovery::scan_folders;
 use crate::sources::fetch::{FETCH_TIMEOUT, FetchOutcome, fetch_repo};
 use crate::sources::github::{GithubReading, read_github_all};
+use crate::sources::graph::{GraphReading, read_graph};
 use crate::sources::runner::Runner;
 use crate::sources::settings::{
     FolderState, Settings, SettingsError, SettingsStore, folder_states,
@@ -600,10 +602,98 @@ pub async fn repo_fetch(
     .map_err(|e| stopped("Fetching", e))?
 }
 
+/// A repository's commit graph, as the screen gets it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum GraphInfo {
+    Ok {
+        graph: Graph,
+        /// Unix seconds of this reading.
+        read_at: u64,
+    },
+    Failed {
+        title: String,
+        action: String,
+    },
+}
+
+/// One graph read at a time.
+static GRAPH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The most commits one read may ask for: "Show more" grows 300 at a time,
+/// and a cap keeps a single read (and its layout) bounded.
+const GRAPH_MAX: usize = 3000;
+
+/// The newest `limit` commits of one repository, laid out in lanes. Same
+/// folder boundary as the other readers: a path outside the chosen folders
+/// is refused without running git.
+#[tauri::command]
+pub async fn repo_graph(
+    path: String,
+    limit: usize,
+    store: State<'_, SharedSettings>,
+    runner: State<'_, SharedRunner>,
+) -> Result<GraphInfo, CommandError> {
+    let store = Arc::clone(&store);
+    let runner = Arc::clone(&runner);
+    let limit = limit.clamp(1, GRAPH_MAX);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one_at_a_time = GRAPH.lock().unwrap_or_else(|e| e.into_inner());
+        let folders = store.load()?.folders;
+        let checked = check_paths(&folders, std::slice::from_ref(&path));
+        let Some(Checked::Allowed { real, .. }) = checked.into_iter().next() else {
+            return Ok(GraphInfo::Failed {
+                title: "This folder isn't there any more, or isn't in your folders".into(),
+                action: "Press F5 to refresh the list.".into(),
+            });
+        };
+        Ok(match read_graph(runner.as_ref(), &real, limit) {
+            GraphReading::Ok(graph) => GraphInfo::Ok {
+                graph,
+                read_at: now_unix(),
+            },
+            GraphReading::Failed { title, action } => GraphInfo::Failed { title, action },
+        })
+    })
+    .await
+    .map_err(|e| stopped("Reading the history", e))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::branches::{Bases, BranchList};
+
+    #[test]
+    fn graph_reply_uses_the_screens_field_names() {
+        let reply = GraphInfo::Ok {
+            graph: Graph {
+                commits: vec![],
+                width: 0,
+                more: false,
+                unparsed: 0,
+            },
+            read_at: 7,
+        };
+        let v = serde_json::to_value(&reply).unwrap();
+        assert_eq!(v["state"], "ok");
+        assert_eq!(v["readAt"], 7);
+        assert_eq!(v["graph"]["more"], false);
+        assert_eq!(v["graph"]["unparsed"], 0);
+        let v = serde_json::to_value(GraphInfo::Failed {
+            title: "t".into(),
+            action: "a".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"state": "failed", "title": "t", "action": "a"})
+        );
+    }
 
     /// Review finding on PR #42: field names inside the variants must be
     /// camelCase, as the screen reads them.
