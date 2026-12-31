@@ -284,11 +284,20 @@ fn git_log_never_runs_a_signature_verifier_from_repository_config() {
     )
     .unwrap();
     let script_path = script.to_string_lossy().replace('\\', "/");
+    // Git only starts an SSH verifier when an allowed-signers file is set
+    // (it needn't exist); without it this test would pass even with the
+    // runner's protection removed (review of PR #57).
+    let signers = dir
+        .path()
+        .join("allowed_signers")
+        .to_string_lossy()
+        .replace('\\', "/");
     for (key, value) in [
         ("log.showSignature", "true"),
         ("gpg.format", "ssh"),
         ("gpg.ssh.program", script_path.as_str()),
         ("gpg.x509.program", script_path.as_str()),
+        ("gpg.ssh.allowedSignersFile", signers.as_str()),
     ] {
         setup_git(&repo, &["config", key, value]);
     }
