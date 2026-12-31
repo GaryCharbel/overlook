@@ -53,6 +53,10 @@ export type GraphInfo =
 /** Commits read at a time (decision 14). */
 export const GRAPH_PAGE = 300;
 
+/** The most commits one read returns: mirrors `GRAPH_MAX` in
+ * src-tauri/src/commands.rs (repo_graph clamps its limit to it). */
+export const GRAPH_MAX = 3000;
+
 export const graphKey = (path: string, limit: number) => ["graph", path, limit] as const;
 
 /** One repository's commit graph, the newest `limit` commits. The previous
