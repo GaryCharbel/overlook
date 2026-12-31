@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { FolderSearch, GitGraph, RefreshCw, Settings2 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { CoreError } from "../../api/core";
 import {
   GRAPH_MAX,
@@ -23,6 +23,7 @@ import {
 } from "../../ui/components";
 import { plural } from "../../ui/hint";
 import { formatClock, formatDay, formatWhen } from "../../ui/time";
+import { fetchedText } from "../branches/words";
 import { foldWorktrees } from "../repos/fold";
 import { incomingLines, LANE, laneX, lanesShown, refView, ROW, rowOfBranch } from "./lanes";
 
@@ -56,11 +57,17 @@ export function GraphScreen({
     return () => clearTimeout(t);
   }, [path, readPath]);
   const [limit, setLimit] = useState(GRAPH_PAGE);
-  // A different repository starts from the first page again.
+  // The table is one tab stop: this row takes it, and the arrow keys move
+  // it (issue #64). `keyFocus` is true while a row has focus, so its full
+  // subject shows.
+  const [active, setActive] = useState(0);
+  const [keyFocus, setKeyFocus] = useState(false);
+  // A different repository starts from the first page (and row) again.
   const [limitFor, setLimitFor] = useState(readPath);
   if (limitFor !== readPath) {
     setLimitFor(readPath);
     setLimit(GRAPH_PAGE);
+    setActive(0);
   }
   const graph = useRepoGraph(readPath, limit);
   // The reader returns at most GRAPH_MAX commits: no "Show more" past it.
@@ -78,6 +85,40 @@ export function GraphScreen({
   const incoming = useMemo(() => incomingLines(commits), [commits]);
   const lanes = lanesShown(data?.graph.width ?? 1);
   const gutterUnits = lanes.drawn * LANE + 6;
+  const tabRow = Math.max(0, Math.min(active, commits.length - 1));
+
+  const rowOf = (el: EventTarget | null) => {
+    const row = el instanceof Element ? el.closest<HTMLElement>("[data-row]") : null;
+    return row ? Number(row.dataset.row) : -1;
+  };
+  const focusRowAt = (i: number) => {
+    const row = document.querySelector<HTMLElement>(`.graph-table [data-row="${i}"]`);
+    row?.focus();
+    row?.scrollIntoView?.({ block: "nearest" });
+  };
+  const onRowsKey = (e: KeyboardEvent<HTMLTableSectionElement>) => {
+    const at = rowOf(e.target);
+    if (at < 0 || e.altKey || e.ctrlKey || e.metaKey) return;
+    const page = 10;
+    const last = commits.length - 1;
+    const to =
+      e.key === "ArrowDown"
+        ? at + 1
+        : e.key === "ArrowUp"
+          ? at - 1
+          : e.key === "PageDown"
+            ? at + page
+            : e.key === "PageUp"
+              ? at - page
+              : e.key === "Home"
+                ? 0
+                : e.key === "End"
+                  ? last
+                  : null;
+    if (to === null) return;
+    e.preventDefault();
+    focusRowAt(Math.max(0, Math.min(to, last)));
+  };
 
   const refresh = () => {
     if (!readPath || readPath !== path || graph.isFetching) return;
@@ -242,7 +283,18 @@ export function GraphScreen({
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody
+              onKeyDown={onRowsKey}
+              onFocus={(e) => {
+                const at = rowOf(e.target);
+                if (at < 0) return;
+                setActive(at);
+                setKeyFocus(true);
+              }}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setKeyFocus(false);
+              }}
+            >
               {commits.map((c, i) => (
                 <CommitRow
                   key={c.oid}
@@ -253,6 +305,8 @@ export function GraphScreen({
                   drawn={lanes.drawn}
                   hidden={i === 0 ? lanes.hidden : 0}
                   highlight={i === focusRow}
+                  tabStop={i === tabRow}
+                  showFull={keyFocus && i === tabRow}
                 />
               ))}
             </tbody>
@@ -295,6 +349,7 @@ export function GraphScreen({
                 <strong>{commits.length}</strong> {commits.length === 1 ? "commit" : "commits"},
                 newest first
               </span>
+              <span className="checked-at">{fetchedText(data.fetched)}</span>
               <span className="checked-at">Read {formatClock(data.readAt)}</span>
             </>
           )
@@ -348,6 +403,8 @@ const CommitRow = memo(function CommitRow({
   drawn,
   hidden,
   highlight,
+  tabStop,
+  showFull,
 }: {
   c: GraphCommit;
   index: number;
@@ -356,6 +413,10 @@ const CommitRow = memo(function CommitRow({
   drawn: number;
   hidden: number;
   highlight: boolean;
+  /** This row is the table's one tab stop. */
+  tabStop: boolean;
+  /** This row has keyboard focus: show its full subject. */
+  showFull: boolean;
 }) {
   const mid = ROW / 2;
   const visible = (col: number) => col < drawn;
@@ -364,7 +425,7 @@ const CommitRow = memo(function CommitRow({
   return (
     <tr
       data-row={index}
-      tabIndex={highlight ? -1 : undefined}
+      tabIndex={tabStop ? 0 : -1}
       className={highlight ? "graph-highlight" : undefined}
     >
       <td className="graph-gutter">
@@ -464,9 +525,35 @@ const CommitRow = memo(function CommitRow({
                 </span>
               );
             })}
-          <span className="graph-subject" title={c.subject}>
-            {c.subject || "(no message)"}
-          </span>
+          {showFull ? (
+            <Tooltip
+              open
+              content={
+                <>
+                  {c.refs.length > 0 && (
+                    <span className="graph-tip-refs">
+                      {c.refs
+                        .map((r) =>
+                          r.kind === "head"
+                            ? `${r.name} (checked out)`
+                            : r.kind === "tag"
+                              ? `tag ${refView(r).text}`
+                              : refView(r).text,
+                        )
+                        .join(" · ")}
+                    </span>
+                  )}
+                  {c.subject || "(no message)"}
+                </>
+              }
+            >
+              <span className="graph-subject">{c.subject || "(no message)"}</span>
+            </Tooltip>
+          ) : (
+            <span className="graph-subject" title={c.subject}>
+              {c.subject || "(no message)"}
+            </span>
+          )}
           {c.merge && <span className="visually-hidden"> (merge)</span>}
         </span>
       </th>

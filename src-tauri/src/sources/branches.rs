@@ -4,7 +4,6 @@
 //! requests that catch squash merges. Read-only, no optional locks.
 
 use std::path::Path;
-use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 
@@ -16,6 +15,8 @@ use crate::core::github::{GhProblem, classify_gh_error};
 use crate::core::policy::Tool;
 use crate::core::text::first_line;
 use crate::sources::github::{GithubReading, github_repo};
+pub use crate::sources::last_fetch::Fetched;
+use crate::sources::last_fetch::last_fetched;
 use crate::sources::runner::{Output, RunError, Runner};
 
 /// How many merged pull requests are looked at (newest first).
@@ -41,18 +42,6 @@ pub enum MergedPrs {
         action: String,
         offline: bool,
     },
-}
-
-/// When the repository last fetched. Sent to the screen as is.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum Fetched {
-    /// Never: the GitHub side is as of the clone.
-    Never,
-    /// Unix seconds.
-    At { at: u64 },
-    /// Couldn't be told.
-    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,33 +126,6 @@ fn classify(out: Output) -> Result<String, Box<BranchesReading>> {
 
 fn git(runner: &dyn Runner, repo: &Path, args: &[&str]) -> Result<String, Box<BranchesReading>> {
     classify(run_git(runner, repo, args)?)
-}
-
-/// When the repository last fetched: FETCH_HEAD's time, in the shared git
-/// folder (worktrees share it). No FETCH_HEAD means never fetched.
-fn fetched(runner: &dyn Runner, repo: &Path) -> Fetched {
-    let Some(out) = runner
-        .run(Tool::Git, Some(repo), &["rev-parse", "--git-common-dir"])
-        .ok()
-        .filter(|o| o.success())
-    else {
-        return Fetched::Unknown;
-    };
-    let dir = out.stdout.trim();
-    let dir = if Path::new(dir).is_absolute() {
-        Path::new(dir).to_path_buf()
-    } else {
-        repo.join(dir)
-    };
-    match std::fs::metadata(dir.join("FETCH_HEAD")) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Fetched::Never,
-        Err(_) => Fetched::Unknown,
-        Ok(meta) => meta
-            .modified()
-            .ok()
-            .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
-            .map_or(Fetched::Unknown, |d| Fetched::At { at: d.as_secs() }),
-    }
 }
 
 fn merged_prs(runner: &dyn Runner, repo: &Path) -> (Vec<MergedPr>, MergedPrs) {
@@ -366,7 +328,7 @@ fn read_once(runner: &dyn Runner, repo: &Path) -> Attempt {
     }
     Done(BranchesReading::Ok {
         list,
-        fetched: fetched(runner, repo),
+        fetched: last_fetched(runner, repo),
         merged_prs,
     })
 }

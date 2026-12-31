@@ -7,6 +7,7 @@ use std::process::Command;
 use overlook_lib::core::graph::{RefKind, log_args};
 use overlook_lib::core::policy::{self, Tool};
 use overlook_lib::sources::graph::{GraphReading, read_graph};
+use overlook_lib::sources::last_fetch::{Fetched, last_fetched};
 use overlook_lib::sources::runner::{Output, RunError, Runner, SystemRunner};
 
 fn git(dir: &Path, args: &[&str]) {
@@ -297,4 +298,33 @@ fn a_path_with_spaces_and_other_alphabets_reads() {
     commit(&repo, "second");
     let g = ok(read_graph(&runner(), &repo, 300));
     assert_eq!(g.commits.len(), 2);
+}
+
+/// Issue #62: the graph says how old its GitHub copies are, from the same
+/// FETCH_HEAD time as Branches.
+#[test]
+fn the_last_fetch_is_never_then_a_time() {
+    let root = tempfile::tempdir().unwrap();
+    let origin = root.path().join("origin");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "-q", "-b", "main"]);
+    commit(&origin, "base");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    assert_eq!(last_fetched(&runner(), &repo), Fetched::Never);
+    git(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    git(&repo, &["fetch", "-q", "origin"]);
+    assert!(
+        matches!(last_fetched(&runner(), &repo), Fetched::At { at } if at > 0),
+        "{:?}",
+        last_fetched(&runner(), &repo)
+    );
+    // Not a repository: can't be told.
+    let plain = root.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    assert_eq!(last_fetched(&runner(), &plain), Fetched::Unknown);
 }

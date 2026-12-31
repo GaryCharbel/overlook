@@ -122,9 +122,18 @@
 .graph-highlight > * {
   background: color-mix(in srgb, var(--accent) 16%, var(--surface));
 }
+.graph-table tbody tr:focus-visible,
 .graph-highlight:focus {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
+}
+.graph-table tbody tr:focus-visible > * {
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+}
+.graph-tip-refs {
+  display: block;
+  font-family: var(--font-mono);
+  margin-bottom: var(--space-1);
 }
 .graph-more {
   display: flex;

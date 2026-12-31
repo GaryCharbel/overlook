@@ -51,7 +51,7 @@ export type MergedPrsInfo =
   | { state: "notGithub" }
   | { state: "failed"; title: string; action: string; offline: boolean };
 
-/** Mirrors `sources::branches::Fetched`: when the repository last fetched. */
+/** Mirrors `sources::last_fetch::Fetched`: when the repository last fetched. */
 export type Fetched = { kind: "never" } | { kind: "at"; at: number } | { kind: "unknown" };
 
 export type BranchesInfo =

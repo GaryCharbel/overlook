@@ -12,9 +12,19 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 /* ---------------------------------------------------------------- tooltip */
 
-export function Tooltip({ content, children }: { content: ReactNode; children: ReactNode }) {
+export function Tooltip({
+  content,
+  children,
+  open,
+}: {
+  content: ReactNode;
+  children: ReactNode;
+  /** Shown or hidden by the caller (e.g. while a row has keyboard focus);
+   * left out, it follows hover and focus as usual. */
+  open?: boolean;
+}) {
   return (
-    <RadixTooltip.Root>
+    <RadixTooltip.Root open={open}>
       <RadixTooltip.Trigger asChild>{children}</RadixTooltip.Trigger>
       <RadixTooltip.Portal>
         <RadixTooltip.Content className="tooltip" sideOffset={6} collisionPadding={8}>

@@ -33,6 +33,7 @@ import {
 import { Hint, plural } from "../../ui/hint";
 import { formatDay, formatWhen } from "../../ui/time";
 import {
+  fetchedText,
   filterBranches,
   mainLabel,
   mergedLabel,
@@ -175,13 +176,6 @@ export function BranchesScreen({
 
   const bases = data?.list.bases;
   const twoBases = !!bases && bases.workingRef !== bases.mainRef;
-  const fetchedText = !data
-    ? ""
-    : data.fetched.kind === "at"
-      ? `GitHub as of ${formatWhen(data.fetched.at)}`
-      : data.fetched.kind === "never"
-        ? "Never fetched"
-        : "Last fetch unknown";
 
   let body;
   if (repos.isPending) {
@@ -339,7 +333,7 @@ export function BranchesScreen({
                 {data.list.branches.length === 1 ? "branch" : "branches"}, compared with{" "}
                 {bases.workingName}
               </span>
-              <span className="checked-at">{fetchedText}</span>
+              <span className="checked-at">{fetchedText(data.fetched)}</span>
             </>
           )
         }
