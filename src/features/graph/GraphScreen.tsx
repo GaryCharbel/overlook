@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { FolderSearch, GitGraph, RefreshCw, Settings2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { CoreError } from "../../api/core";
 import { GRAPH_PAGE, useRepoGraph, type GraphCommit, type GraphInfo } from "../../api/graph";
 import { useRepos } from "../../api/repos";
@@ -74,10 +74,16 @@ export function GraphScreen({
     if (focusRow < 0 || !focusBranch) return;
     const key = `${readPath}:${focusBranch}`;
     if (focused.current === key) return;
-    focused.current = key;
-    const row = document.querySelector<HTMLElement>(`[data-row="${focusRow}"]`);
-    row?.scrollIntoView?.({ block: "center" });
-    row?.focus();
+    // After this render's effects: the app moves focus to a new screen's
+    // title when it opens, and the row must win (review of PR #61). Marked
+    // done only when it ran, so a cancelled frame (StrictMode) tries again.
+    const frame = requestAnimationFrame(() => {
+      focused.current = key;
+      const row = document.querySelector<HTMLElement>(`[data-row="${focusRow}"]`);
+      row?.scrollIntoView?.({ block: "center" });
+      row?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
   }, [focusRow, focusBranch, readPath]);
 
   let body;
@@ -119,7 +125,7 @@ export function GraphScreen({
         />
       </Card>
     );
-  } else if (graph.error) {
+  } else if (graph.error && readPath === path) {
     body = (
       <Card>
         <ErrorState
@@ -182,9 +188,10 @@ export function GraphScreen({
                 <button
                   type="button"
                   className="link-button"
-                  onClick={() => setLimit((l) => l + GRAPH_PAGE)}
+                  aria-disabled={graph.isFetching}
+                  onClick={() => !graph.isFetching && setLimit((l) => l + GRAPH_PAGE)}
                 >
-                  Show more
+                  {graph.isFetching ? "Reading…" : "Show more"}
                 </button>
               )}
             </p>
@@ -219,7 +226,7 @@ export function GraphScreen({
                   key={c.oid}
                   c={c}
                   index={i}
-                  incoming={incoming[i] ?? []}
+                  incoming={incoming[i] ?? NO_LINES}
                   gutterUnits={gutterUnits}
                   drawn={lanes.drawn}
                   hidden={i === 0 ? lanes.hidden : 0}
@@ -297,8 +304,12 @@ export function GraphScreen({
 }
 
 const lane = (color: number) => `var(--lane-${((color % 8) + 8) % 8})`;
+/** Stable, so rows without incoming lines don't re-render for nothing. */
+const NO_LINES: { from: number; to: number; color: number }[] = [];
 
-function CommitRow({
+/** One commit's row; memoised, so a refetch or focus change doesn't redraw
+ * thousands of SVGs. */
+const CommitRow = memo(function CommitRow({
   c,
   index,
   incoming,
@@ -309,7 +320,7 @@ function CommitRow({
 }: {
   c: GraphCommit;
   index: number;
-  incoming: { to: number; color: number }[];
+  incoming: { from: number; to: number; color: number }[];
   gutterUnits: number;
   drawn: number;
   hidden: number;
@@ -332,8 +343,9 @@ function CommitRow({
           aria-hidden
           focusable="false"
         >
+          {/* Only halves whose line from the row above was drawn too. */}
           {incoming
-            .filter((l) => visible(l.to))
+            .filter((l) => visible(l.from) && visible(l.to))
             .map((l, k) => (
               <line
                 key={`in${k}`}
@@ -384,6 +396,11 @@ function CommitRow({
             +{hidden}
           </span>
         )}
+        {!visible(c.lane) && (
+          <span className="graph-more-lanes" title="This commit is on a lane not drawn">
+            +<span className="visually-hidden"> (on a lane not drawn)</span>
+          </span>
+        )}
       </td>
       <th scope="row" className="graph-commit">
         <span className="graph-line">
@@ -407,7 +424,11 @@ function CommitRow({
             .map((r) => {
               const v = refView(r);
               return (
-                <span key={`${r.kind}:${r.name}`} className={`graph-ref graph-ref-${r.kind}`}>
+                <span
+                  key={`${r.kind}:${r.name}`}
+                  className={`graph-ref graph-ref-${r.kind}`}
+                  title={r.kind === "tag" ? `tag ${v.text}` : v.text}
+                >
                   {r.kind === "tag" ? `tag ${v.text}` : v.text}
                 </span>
               );
@@ -429,4 +450,4 @@ function CommitRow({
       <td className="gr-col-oid graph-oid">{c.oid.slice(0, 7)}</td>
     </tr>
   );
-}
+});

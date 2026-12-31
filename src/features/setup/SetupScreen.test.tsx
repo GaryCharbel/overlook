@@ -1313,4 +1313,193 @@ describe("Graph screen", () => {
     expect(await screen.findByText(/old\/far-away isn't in the newest 3 commits/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
   });
+
+  // Review of PR #61: the Branches → Graph handoff and the guarded links.
+  const branchesReply = (name: string, place = "github") => ({
+    state: "ok",
+    list: {
+      bases: {
+        workingName: "develop",
+        workingRef: "refs/remotes/origin/develop",
+        mainName: "main",
+        mainRef: "refs/remotes/origin/main",
+      },
+      unparsed: 0,
+      githubKnown: true,
+      branches: [
+        {
+          name,
+          place,
+          vsGithub: null,
+          current: false,
+          worktree: null,
+          worktreeMissing: false,
+          merged: { kind: "no" },
+          reachedMain: false,
+          vsWorking: { ahead: 1, behind: 0 },
+          lastCommit: { at: 1767000000, author: "Octo Cat", subject: "Work" },
+        },
+      ],
+    },
+    fetched: { kind: "at", at: 1767000000 },
+    mergedPrs: { state: "read", complete: true },
+    readAt: 1767003600,
+  });
+
+  it("'Show in graph' focuses the row even when the graph was already read", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    repos.mockResolvedValue(twoRepos);
+    graphFn.mockResolvedValue(reading());
+    branchesFn.mockResolvedValue(branchesReply("feature/search"));
+    renderApp("graph");
+    await screen.findByText("Merge feature/search");
+    fireEvent.click(screen.getByRole("button", { name: "Branches", exact: true } as never));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show feature/search in the graph" }),
+    );
+    await screen.findByRole("heading", { name: "Graph", level: 1 });
+    await waitFor(() => {
+      const row = document.querySelector(".graph-highlight");
+      expect(row?.textContent).toContain("origin/feature/search");
+      expect(document.activeElement).toBe(row);
+    });
+    expect(scrolled).toHaveBeenCalled();
+  });
+
+  it("forgets the branch asked for after leaving the Graph screen", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    repos.mockResolvedValue(twoRepos);
+    graphFn.mockResolvedValue(reading());
+    branchesFn.mockResolvedValue(branchesReply("old/far-away", "local"));
+    renderApp("branches");
+    fireEvent.click(await screen.findByRole("button", { name: "Show old/far-away in the graph" }));
+    expect(await screen.findByText(/old\/far-away isn't in the newest/)).toBeTruthy();
+    // To Branches, another repository, back to the graph: nothing claimed.
+    fireEvent.keyDown(window, { key: "3", ctrlKey: true });
+    fireEvent.change(await screen.findByRole("combobox", { name: "Repository" }), {
+      target: { value: "C:\\Sample\\site" },
+    });
+    fireEvent.keyDown(window, { key: "4", ctrlKey: true });
+    await screen.findByRole("heading", { name: "Graph", level: 1 });
+    await waitFor(() =>
+      expect(graphFn).toHaveBeenCalledWith("repo_graph", { path: "C:\\Sample\\site", limit: 300 }),
+    );
+    await screen.findByText("Merge feature/search");
+    expect(screen.queryByText(/isn't in the newest/)).toBeNull();
+    expect(document.querySelector(".graph-highlight")).toBeNull();
+  });
+
+  it("a later visit to the graph doesn't highlight the old branch again", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    repos.mockResolvedValue(twoRepos);
+    graphFn.mockResolvedValue(reading());
+    branchesFn.mockResolvedValue(branchesReply("feature/search"));
+    renderApp("branches");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show feature/search in the graph" }),
+    );
+    await waitFor(() => expect(document.querySelector(".graph-highlight")).not.toBeNull());
+    fireEvent.keyDown(window, { key: "3", ctrlKey: true });
+    await screen.findByRole("heading", { name: "Branches", level: 1 });
+    fireEvent.keyDown(window, { key: "4", ctrlKey: true });
+    await screen.findByText("Merge feature/search");
+    expect(document.querySelector(".graph-highlight")).toBeNull();
+  });
+
+  it("the not-found notice's Show more asks for one larger page at a time", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    repos.mockResolvedValue(twoRepos);
+    graphFn.mockImplementation(async (_cmd: string, args: { limit: number }) =>
+      args.limit === 300 ? reading() : new Promise(() => {}),
+    );
+    branchesFn.mockResolvedValue(branchesReply("old/far-away", "local"));
+    renderApp("branches");
+    fireEvent.click(await screen.findByRole("button", { name: "Show old/far-away in the graph" }));
+    await screen.findByText(/old\/far-away isn't in the newest/);
+    const more = screen.getByRole("button", { name: "Show more" });
+    fireEvent.click(more);
+    // A second click while it reads (the notice's own link, now busy).
+    await waitFor(() => expect(more.textContent).toBe("Reading…"));
+    expect(more.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(more);
+    await waitFor(() =>
+      expect(graphFn).toHaveBeenCalledWith("repo_graph", { path: "C:\\Sample\\app", limit: 600 }),
+    );
+    expect(graphFn).not.toHaveBeenCalledWith("repo_graph", {
+      path: "C:\\Sample\\app",
+      limit: 900,
+    });
+  });
+
+  it("Show more adds the older commits without repeating any", async () => {
+    repos.mockResolvedValue(twoRepos);
+    graphFn.mockImplementation(async (_cmd: string, args: { limit: number }) =>
+      args.limit === 300
+        ? reading()
+        : {
+            ...reading(false),
+            graph: {
+              ...reading(false).graph,
+              commits: [...reading().graph.commits, c(4), c(5, { lines: [] })],
+            },
+          },
+    );
+    renderApp("graph");
+    await screen.findByText("Merge feature/search");
+    fireEvent.click(screen.getByRole("button", { name: "Show 300 more" }));
+    await screen.findByText("Commit 5");
+    for (const s of ["Merge feature/search", "Commit 2", "Commit 3", "Commit 4", "Commit 5"]) {
+      expect(screen.getAllByText(s)).toHaveLength(1);
+    }
+    expect(document.querySelectorAll(".graph-table tbody tr")).toHaveLength(5);
+  });
+
+  it("an unknown date, unread lines and lanes past the tenth say so", async () => {
+    const wide = reading(false);
+    wide.graph.width = 13;
+    wide.graph.unparsed = 2;
+    wide.graph.commits = [
+      c(1, { lines: [{ from: 0, to: 0, color: 0 }] }),
+      c(2, { at: null, lane: 11, lines: [{ from: 0, to: 0, color: 0 }] }),
+      c(3, { lines: [] }),
+    ] as never;
+    await showGraph(wide);
+    await screen.findByText("Commit 1");
+    expect(screen.getByText("Unknown")).toBeTruthy();
+    expect(screen.getByText(/2 lines from Git couldn't be read/)).toBeTruthy();
+    expect(screen.getByText("+3")).toBeTruthy();
+    expect(screen.getByText("(on a lane not drawn)")).toBeTruthy();
+  });
+
+  it("draws a merge as a ring and the last row's lane straight down", async () => {
+    const r = reading(true);
+    r.graph.commits = [
+      c(1, {
+        merge: true,
+        lines: [
+          { from: 0, to: 0, color: 0 },
+          { from: 0, to: 1, color: 1 },
+        ],
+      }),
+      c(2, {
+        lane: 1,
+        lines: [
+          { from: 1, to: 0, color: 1 },
+          { from: 0, to: 0, color: 0 },
+        ],
+      }),
+      c(3, { lines: [{ from: 0, to: 0, color: 0 }] }),
+    ] as never;
+    await showGraph(r);
+    await screen.findByText("Commit 3");
+    const rows = document.querySelectorAll(".graph-table tbody tr");
+    const ring = rows[0]?.querySelector("circle");
+    expect(ring?.getAttribute("fill")).toBe("var(--surface)");
+    // The last row continues below the window: a straight line to the edge.
+    const stub = [...(rows[2]?.querySelectorAll("line") ?? [])].find(
+      (l) => l.getAttribute("y1") === "14" && l.getAttribute("y2") === "28",
+    );
+    expect(stub?.getAttribute("x1")).toBe(stub?.getAttribute("x2"));
+  });
 });

@@ -9,11 +9,16 @@ export const MAX_LANES = 10;
 
 export const laneX = (lane: number) => LANE / 2 + 3 + lane * LANE;
 
-/** The lines entering each row from the row above (their `to` column),
- * so each row draws its own top half and lines join at the row boundary. */
-export function incomingLines(commits: GraphCommit[]): { to: number; color: number }[][] {
+/** The lines entering each row from the row above (`from` on that row,
+ * `to` on this one), so each row draws its own top half and lines join at
+ * the row boundary. */
+export function incomingLines(
+  commits: GraphCommit[],
+): { from: number; to: number; color: number }[][] {
   return commits.map((_, i) =>
-    i === 0 ? [] : (commits[i - 1]?.lines ?? []).map((l) => ({ to: l.to, color: l.color })),
+    i === 0
+      ? []
+      : (commits[i - 1]?.lines ?? []).map((l) => ({ from: l.from, to: l.to, color: l.color })),
   );
 }
 

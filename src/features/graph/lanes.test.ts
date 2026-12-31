@@ -31,10 +31,10 @@ describe("graph lanes", () => {
     expect(incomingLines(rows)).toEqual([
       [],
       [
-        { to: 0, color: 0 },
-        { to: 1, color: 2 },
+        { from: 0, to: 0, color: 0 },
+        { from: 0, to: 1, color: 2 },
       ],
-      [{ to: 0, color: 2 }],
+      [{ from: 1, to: 0, color: 2 }],
     ]);
   });
 
