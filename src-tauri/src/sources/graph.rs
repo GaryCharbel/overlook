@@ -1,0 +1,100 @@
+//! Reads one repository's commit graph through the runner: one `git log` of
+//! every local and remote-tracking branch (`core::graph::log_args`), laid out
+//! in lanes by `core::graph`. Read-only, no optional locks.
+
+use std::path::Path;
+
+use crate::core::graph::{Graph, build_graph, log_args};
+use crate::core::policy::Tool;
+use crate::core::text::first_line;
+use crate::sources::runner::{RunError, Runner};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GraphReading {
+    Ok(Graph),
+    /// What happened and what to do.
+    Failed {
+        title: String,
+        action: String,
+    },
+}
+
+fn failed(title: impl Into<String>, action: impl Into<String>) -> GraphReading {
+    GraphReading::Failed {
+        title: title.into(),
+        action: action.into(),
+    }
+}
+
+fn empty() -> Graph {
+    Graph {
+        commits: Vec::new(),
+        width: 0,
+        more: false,
+        unparsed: 0,
+    }
+}
+
+/// Reads the newest `limit` commits of `repo`. `repo` is already inside the
+/// chosen folders (the command checks).
+pub fn read_graph(runner: &dyn Runner, repo: &Path, limit: usize) -> GraphReading {
+    if !repo.is_dir() {
+        return failed(
+            "This folder isn't there any more",
+            "It may have been moved or deleted. Press F5 to update the list.",
+        );
+    }
+    let args = log_args(limit);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = match runner.run(Tool::Git, Some(repo), &args) {
+        Ok(out) => out,
+        Err(RunError::NotInstalled(_)) => {
+            return failed(
+                "Git isn't installed or isn't on PATH",
+                "Install Git for Windows from git-scm.com, then press F5.",
+            );
+        }
+        Err(RunError::TimedOut { after, .. }) => {
+            return failed(
+                format!(
+                    "Git took longer than {} s to read the history",
+                    after.as_secs()
+                ),
+                "It may be very large or on a slow drive. Press F5 to try again.",
+            );
+        }
+        Err(e) => {
+            return failed(
+                format!("Git couldn't read the history ({e})"),
+                "Press F5. If it keeps happening, restart Overlook.",
+            );
+        }
+    };
+    if !out.success() {
+        let err = out.stderr.to_ascii_lowercase();
+        // A repository with no commits yet: nothing to draw, not a failure.
+        if err.contains("does not have any commits yet") || err.contains("bad default revision") {
+            return GraphReading::Ok(empty());
+        }
+        if err.contains("dubious ownership") {
+            return failed(
+                "Git won't read this repository because another Windows user owns the folder",
+                "If you trust it, run `git config --global --add safe.directory <this folder>` in a terminal, then press F5.",
+            );
+        }
+        return failed(
+            format!(
+                "Git couldn't read the history: {}",
+                first_line(&out.stderr, 140)
+            ),
+            "Run `git log` in this folder to see what's wrong, then press F5.",
+        );
+    }
+    match build_graph(&out.stdout, limit) {
+        Ok(graph) => GraphReading::Ok(graph),
+        Err(detail) => failed(
+            format!("Overlook couldn't understand Git's history ({detail})"),
+            "Run `git log` in this folder to see what's wrong, then press F5.",
+        ),
+    }
+}
