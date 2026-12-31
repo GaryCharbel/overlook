@@ -229,3 +229,85 @@ fn repository_fsmonitor_setting_is_ignored() {
         "the fsmonitor daemon was started"
     );
 }
+
+/// Plain git with stdin, for test setup only.
+fn setup_git_stdin(dir: &Path, args: &[&str], input: &str) -> String {
+    use std::io::Write;
+    let mut child = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("git must be installed to run these tests");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "setup git {args:?} failed");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Review finding on PR #57: with `log.showSignature`, a repository could
+/// name an SSH (or X.509) signature verifier that `git log` would run. The
+/// runner's prefix turns signature checks off for every git command.
+#[test]
+fn git_log_never_runs_a_signature_verifier_from_repository_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("r");
+    fs::create_dir(&repo).unwrap();
+    setup_git(&repo, &["init", "-q", "-b", "main"]);
+    // A commit carrying an SSH signature header.
+    let tree = setup_git_stdin(&repo, &["mktree"], "");
+    let commit = format!(
+        "tree {tree}\nauthor A <a@example.invalid> 1 +0000\ncommitter A <a@example.invalid> 1 +0000\n\
+         gpgsig -----BEGIN SSH SIGNATURE-----\n U1NIU0lH\n -----END SSH SIGNATURE-----\n\nsigned\n"
+    );
+    let oid = setup_git_stdin(
+        &repo,
+        &["hash-object", "-t", "commit", "-w", "--stdin"],
+        &commit,
+    );
+    setup_git(&repo, &["update-ref", "refs/heads/main", &oid]);
+    // A "verifier" that leaves a mark if it ever runs.
+    let marker = dir.path().join("marker");
+    let script = dir.path().join("verify.sh");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\necho ran >> '{}'\nexit 1\n",
+            marker.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    let script_path = script.to_string_lossy().replace('\\', "/");
+    // Git only starts an SSH verifier when an allowed-signers file is set
+    // (it needn't exist); without it this test would pass even with the
+    // runner's protection removed (review of PR #57).
+    let signers = dir
+        .path()
+        .join("allowed_signers")
+        .to_string_lossy()
+        .replace('\\', "/");
+    for (key, value) in [
+        ("log.showSignature", "true"),
+        ("gpg.format", "ssh"),
+        ("gpg.ssh.program", script_path.as_str()),
+        ("gpg.x509.program", script_path.as_str()),
+        ("gpg.ssh.allowedSignersFile", signers.as_str()),
+    ] {
+        setup_git(&repo, &["config", key, value]);
+    }
+
+    let args = overlook_lib::core::graph::log_args(10, true);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = SystemRunner::default()
+        .run(Tool::Git, Some(&repo), &args)
+        .unwrap();
+    assert!(out.success(), "{}", out.stderr);
+    assert!(out.stdout.contains(&oid), "the signed commit is listed");
+    assert!(!marker.exists(), "the verifier must not run");
+}

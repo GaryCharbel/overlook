@@ -140,6 +140,15 @@ impl SystemRunner {
                     "protocol.ext.allow=never",
                     "-c",
                     "gpg.program=false",
+                    // No signature checks either: with log.showSignature a
+                    // repository could name an SSH or X.509 verifier that
+                    // `git log` would run. Overlook never shows signatures.
+                    "-c",
+                    "log.showSignature=false",
+                    "-c",
+                    "gpg.ssh.program=false",
+                    "-c",
+                    "gpg.x509.program=false",
                     // No repository hooks (fetch would run
                     // reference-transaction): NUL is a Windows device name,
                     // so no hooks folder can ever exist there.

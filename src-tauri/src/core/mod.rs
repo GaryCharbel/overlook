@@ -2,6 +2,7 @@ pub mod branches;
 pub mod discovery;
 pub mod folders;
 pub mod github;
+pub mod graph;
 pub mod policy;
 pub mod pulls;
 pub mod redact;
