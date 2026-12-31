@@ -44,7 +44,17 @@ pub fn read_graph(runner: &dyn Runner, repo: &Path, limit: usize) -> GraphReadin
             "It may have been moved or deleted. Press F5 to update the list.",
         );
     }
-    let args = log_args(limit);
+    // HEAD is drawn too (work committed on a detached HEAD belongs to no
+    // branch), but only when it resolves to a commit: in an empty
+    // repository `git log HEAD` would fail.
+    let has_head = runner
+        .run(
+            Tool::Git,
+            Some(repo),
+            &["rev-parse", "--verify", "--quiet", "HEAD"],
+        )
+        .is_ok_and(|o| o.success());
+    let args = log_args(limit, has_head);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = match runner.run(Tool::Git, Some(repo), &args) {
         Ok(out) => out,

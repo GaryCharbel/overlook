@@ -55,7 +55,12 @@ fn ok(reading: GraphReading) -> overlook_lib::core::graph::Graph {
 
 #[test]
 fn policy_accepts_what_the_reader_runs() {
-    let args = log_args(300);
+    for include_head in [true, false] {
+        let args = log_args(300, include_head);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        assert!(policy::check(Tool::Git, &args).is_ok(), "{args:?}");
+    }
+    let args = log_args(300, true);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     assert!(policy::check(Tool::Git, &args).is_ok());
 }
@@ -133,6 +138,21 @@ fn a_merged_branch_joins_back_and_github_and_tags_are_labelled() {
     assert!(kinds("merge feature").contains(&RefKind::Github));
     assert!(kinds("feature work").contains(&RefKind::Local));
     assert!(kinds("feature work").contains(&RefKind::Github));
+}
+
+/// Review of PR #57: work committed on a detached HEAD belongs to no branch
+/// but must still be drawn.
+#[test]
+fn a_commit_made_on_a_detached_head_is_drawn() {
+    let dir = tempfile::tempdir().unwrap();
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    commit(dir.path(), "on main");
+    git(dir.path(), &["switch", "-q", "--detach"]);
+    commit(dir.path(), "detached work");
+    let g = ok(read_graph(&runner(), dir.path(), 300));
+    let subjects: Vec<&str> = g.commits.iter().map(|c| c.subject.as_str()).collect();
+    assert!(subjects.contains(&"detached work"), "{subjects:?}");
+    assert!(subjects.contains(&"on main"), "{subjects:?}");
 }
 
 #[test]
