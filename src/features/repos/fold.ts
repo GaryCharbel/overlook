@@ -47,23 +47,26 @@ export function needsAttention(reading: StatusReading | undefined): boolean {
 /** "+3 worktrees" for a repository: every worktree Git has registered,
  * found in your folders or not. `shownBelow` are the folded ones that keep
  * their own line because they need a look; `checking` haven't been read yet
- * (never called fine).
+ * and `unreadable` couldn't be read (the status read failed); neither is
+ * ever called fine.
  * Null when it has none. */
 export function worktreesLabel(
   repo: RepoEntry,
   folded: RepoEntry[],
   shownBelow: string[],
   checking: string[],
+  unreadable: string[] = [],
 ): { text: string; tip: string } | null {
   const total = Math.max(repo.worktrees ?? 0, folded.length);
   if (total === 0) return null;
   const elsewhere = total - folded.length;
   const quiet = folded
     .map((w) => w.name)
-    .filter((n) => !shownBelow.includes(n) && !checking.includes(n));
+    .filter((n) => !shownBelow.includes(n) && !checking.includes(n) && !unreadable.includes(n));
   const parts = [
     quiet.length > 0 && `Nothing to look at in: ${quiet.join(", ")}.`,
     shownBelow.length > 0 && `Shown below because they need a look: ${shownBelow.join(", ")}.`,
+    unreadable.length > 0 && `Couldn't be read: ${unreadable.join(", ")}.`,
     checking.length > 0 && `Not read yet: ${checking.join(", ")}.`,
     elsewhere > 0 &&
       `${elsewhere} more ${elsewhere === 1 ? "isn't" : "aren't"} listed here (outside your folders, not matched, or deleted).`,
@@ -72,4 +75,12 @@ export function worktreesLabel(
     text: `+${total} worktree${total === 1 ? "" : "s"}`,
     tip: parts.join(" "),
   };
+}
+
+/** The repositories whose GitHub data is read: the listed ones, not the
+ * worktrees folded into them (same GitHub repository, so a second read only
+ * costs a gh call and counts a failure twice). Repositories and Pull
+ * requests both use this, so they share one cached reading. */
+export function githubPaths(repos: RepoEntry[]): string[] {
+  return foldWorktrees(repos).shown.map((r) => r.path);
 }

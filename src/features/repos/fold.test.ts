@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RepoEntry } from "../../api/repos";
 import type { StatusReading } from "../../api/status";
-import { foldWorktrees, needsAttention, worktreesLabel } from "./fold";
+import { foldWorktrees, githubPaths, needsAttention, worktreesLabel } from "./fold";
 
 const repo = (name: string, over: Partial<RepoEntry> = {}): RepoEntry => ({
   path: `C:\\Sample\\${name}`,
@@ -39,6 +39,22 @@ describe("folding worktrees into their repository", () => {
     expect(checking).not.toMatch(/Nothing to look at/);
     expect(worktreesLabel(repo("one", { worktrees: 1 }), [], [], [])?.text).toBe("+1 worktree");
     expect(worktreesLabel(repo("none"), [], [], [])).toBeNull();
+  });
+
+  it("issue #50: worktrees whose status couldn't be read are named, not called pending", () => {
+    const app = repo("app", { worktrees: 2 });
+    const wip = repo("app-wip", { kind: "worktree" });
+    const ok = repo("app-ok", { kind: "worktree" });
+    const tip = worktreesLabel(app, [wip, ok], [], [], ["app-wip", "app-ok"])?.tip ?? "";
+    expect(tip).toBe("Couldn't be read: app-wip, app-ok.");
+    expect(tip).not.toMatch(/Not read yet|Nothing to look at/);
+  });
+
+  it("issue #51: GitHub is read for listed repositories, not their folded worktrees", () => {
+    const app = repo("app", { worktrees: 1 });
+    const wt = repo("app-wip", { kind: "worktree", main: app.path });
+    const orphan = repo("lib-wip", { kind: "worktree", main: "D:/elsewhere/lib" });
+    expect(githubPaths([app, wt, orphan])).toEqual([app.path, orphan.path]);
   });
 
   it("review finding on PR #46: a worktree's problems are never folded away", () => {

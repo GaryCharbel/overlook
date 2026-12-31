@@ -931,6 +931,19 @@ test("keyboard: the Repositories screen", async ({ page }) => {
   const reached = await tabThrough(page, 25);
   for (const name of ["Repositories", "Setup", "Scan again"]) expect(reached).toContain(name);
   expect(reached.some((n) => n.includes("couldn't be read"))).toBe(true);
+  // The folded worktrees' names are in the tag's tooltip, so it takes focus
+  // (issue #52) and the tooltip opens.
+  expect(reached).toContain("+2 worktrees");
+  // Fresh page, so only this tag's tooltip is open in the screenshot.
+  await page.reload();
+  await expect(page.getByRole("rowheader", { name: /^website/ })).toBeVisible();
+  await page.locator(".chip-trigger", { hasText: "+2 worktrees" }).focus();
+  await expect(
+    page.getByRole("tooltip").filter({ hasText: "Shown below because they need a look" }),
+  ).toHaveCount(1);
+  await expect(page.locator(".tooltip", { hasText: "Shown below" })).toBeVisible();
+  await page.waitForTimeout(300); // let the fade-in finish
+  await page.screenshot(shot("repos-worktrees-focus"));
 });
 
 test("keyboard: the Folders card", async ({ page }) => {

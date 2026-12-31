@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useMemo, useState } from "react";
 import { useGithubLastGood, useRepoGithub } from "../../api/github";
 import { useRepoStatus } from "../../api/status";
-import { foldWorktrees, needsAttention, worktreesLabel } from "./fold";
+import { foldWorktrees, githubPaths, needsAttention, worktreesLabel } from "./fold";
 import { githubNote, RepoGithubLine } from "./RepoGithubLine";
 import { ChangesCell, Dash, headText, UpstreamCell } from "./RepoStatusLine";
 import { CoreError } from "../../api/core";
@@ -58,7 +58,9 @@ export function ReposScreen({
   const client = useQueryClient();
   const paths = useMemo(() => data?.repos.map((r) => r.path) ?? [], [data]);
   const status = useRepoStatus(paths);
-  const github = useRepoGithub(paths);
+  // Folded worktrees share their repository's GitHub reading (issue #51).
+  const ghPaths = useMemo(() => githubPaths(data?.repos ?? []), [data]);
+  const github = useRepoGithub(ghPaths);
   // The last successful GitHub reading per repository, so an offline
   // refresh shows those counts as old instead of losing them.
   const lastGood = useGithubLastGood();
@@ -116,13 +118,17 @@ export function ReposScreen({
         : undefined);
     const worktrees = sub ? [] : (folded.worktreesOf.get(r.path) ?? []);
     const below = worktrees.filter((w) => needsAttention(readings.get(w.path)));
+    // Without a reading: unreadable when the status read failed, otherwise
+    // still being read (issue #50).
+    const unread = worktrees.filter((w) => !readings.has(w.path)).map((w) => w.name);
     const wtLabel = sub
       ? null
       : worktreesLabel(
           r,
           worktrees,
           below.map((w) => w.name),
-          worktrees.filter((w) => !readings.has(w.path)).map((w) => w.name),
+          status.error ? [] : unread,
+          status.error ? unread : [],
         );
     const notes = [reading?.state === "failed" ? reading : null, githubNote(gh)].filter(
       (n) => n !== null,
@@ -158,7 +164,7 @@ export function ReposScreen({
               </Tooltip>
             )}
             {wtLabel && (
-              <Hint tip={wtLabel.tip}>
+              <Hint tip={wtLabel.tip} focusable>
                 <span className="tag repo-kind">{wtLabel.text}</span>
               </Hint>
             )}
