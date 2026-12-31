@@ -1314,6 +1314,117 @@ describe("Graph screen", () => {
     expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
   });
 
+  // M4 milestone review: Fetch refreshes the graph; Show more stops at the cap.
+  const emptyBranches = {
+    state: "ok",
+    list: {
+      bases: {
+        workingName: "main",
+        workingRef: "refs/heads/main",
+        mainName: "main",
+        mainRef: "refs/heads/main",
+      },
+      unparsed: 0,
+      githubKnown: true,
+      branches: [],
+    },
+    fetched: { kind: "never" },
+    mergedPrs: { state: "notGithub" },
+    readAt: 1767003600,
+  };
+
+  it("a Fetch on Branches makes the graph read again", async () => {
+    await showGraph(reading());
+    await screen.findByText("Merge feature/search");
+    const before = graphFn.mock.calls.length;
+    branchesFn.mockResolvedValue(emptyBranches);
+    fetchFn.mockResolvedValue({ state: "done" });
+    fireEvent.click(screen.getByRole("button", { name: "Branches" }));
+    await screen.findByRole("heading", { name: "Branches", level: 1 });
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch" }));
+    await waitFor(() =>
+      expect(fetchFn).toHaveBeenCalledWith("repo_fetch", { path: "C:\\Sample\\app" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Graph" }));
+    await screen.findByRole("heading", { name: "Graph", level: 1 });
+    await waitFor(() => expect(graphFn.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("stops offering more at the newest 3000 commits", async () => {
+    await showGraph(reading());
+    await screen.findByText("Merge feature/search");
+    for (let limit = 600; limit <= 3000; limit += 300) {
+      fireEvent.click(await screen.findByRole("button", { name: "Show 300 more" }));
+      await waitFor(() =>
+        expect(graphFn).toHaveBeenCalledWith("repo_graph", { path: "C:\\Sample\\app", limit }),
+      );
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Reading…" })).toBeNull());
+    }
+    expect(await screen.findByText("Showing the newest 3000 commits")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show 300 more" })).toBeNull();
+    expect(graphFn).not.toHaveBeenCalledWith("repo_graph", {
+      path: "C:\\Sample\\app",
+      limit: 3300,
+    });
+  });
+
+  it("while the last page is reading, it says Reading…, not the cap line", async () => {
+    await showGraph(reading());
+    await screen.findByText("Merge feature/search");
+    for (let limit = 600; limit <= 2700; limit += 300) {
+      fireEvent.click(await screen.findByRole("button", { name: "Show 300 more" }));
+      await waitFor(() =>
+        expect(graphFn).toHaveBeenCalledWith("repo_graph", { path: "C:\\Sample\\app", limit }),
+      );
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Reading…" })).toBeNull());
+    }
+    // The 3000 read never answers.
+    graphFn.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(await screen.findByRole("button", { name: "Show 300 more" }));
+    // The bottom button stays, saying Reading… (the header's Refresh says it too).
+    await waitFor(() =>
+      expect(document.querySelector(".graph-more")?.textContent).toContain("Reading…"),
+    );
+    expect(screen.queryByText("Showing the newest 3000 commits")).toBeNull();
+  });
+
+  it("the not-found notice stops offering more at the cap", async () => {
+    repos.mockResolvedValue(twoRepos);
+    graphFn.mockResolvedValue(reading());
+    branchesFn.mockResolvedValue({
+      ...emptyBranches,
+      list: {
+        ...emptyBranches.list,
+        branches: [
+          {
+            name: "old/far-away",
+            place: "local",
+            vsGithub: { kind: "notTracking" },
+            current: false,
+            worktree: null,
+            worktreeMissing: false,
+            merged: { kind: "no" },
+            reachedMain: null,
+            vsWorking: { ahead: 1, behind: 90 },
+            lastCommit: { at: 1700000000, author: "Octo Cat", subject: "Old" },
+          },
+        ],
+      },
+    });
+    renderApp("branches");
+    fireEvent.click(await screen.findByRole("button", { name: "Show old/far-away in the graph" }));
+    await screen.findByText(/old\/far-away isn't in the newest/);
+    for (let limit = 600; limit <= 3000; limit += 300) {
+      fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
+      await waitFor(() =>
+        expect(graphFn).toHaveBeenCalledWith("repo_graph", { path: "C:\\Sample\\app", limit }),
+      );
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Reading…" })).toBeNull());
+    }
+    expect(screen.getByText(/old\/far-away isn't in the newest/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
   // Review of PR #61: the Branches → Graph handoff and the guarded links.
   const branchesReply = (name: string, place = "github") => ({
     state: "ok",
@@ -1354,7 +1465,7 @@ describe("Graph screen", () => {
     branchesFn.mockResolvedValue(branchesReply("feature/search"));
     renderApp("graph");
     await screen.findByText("Merge feature/search");
-    fireEvent.click(screen.getByRole("button", { name: "Branches", exact: true } as never));
+    fireEvent.click(screen.getByRole("button", { name: "Branches" } as never));
     fireEvent.click(
       await screen.findByRole("button", { name: "Show feature/search in the graph" }),
     );

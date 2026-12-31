@@ -126,11 +126,13 @@ export function BranchesScreen({
   };
   // Fetch: the only action that updates anything (GitHub's branches as
   // remote-tracking refs). Afterwards every reading of the repository is
-  // refreshed: its branches, and the status shown on Repositories.
+  // refreshed: its branches, its commit graph (every page size), and the
+  // status shown on Repositories.
   const fetch = useMutation({
     mutationFn: (p: string) => fetchRepo(p),
     onSettled: (_data, _error, p) => {
       void client.invalidateQueries({ queryKey: branchesKey(p) });
+      void client.invalidateQueries({ queryKey: ["graph", p] });
       void client.invalidateQueries({ queryKey: ["status"] });
     },
   });
