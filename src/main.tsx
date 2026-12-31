@@ -10,6 +10,7 @@ import "./features/setup/setup.css";
 import "./features/repos/repos.css";
 import "./features/pulls/pulls.css";
 import "./features/branches/branches.css";
+import "./features/graph/graph.css";
 
 followWindowFocus();
 

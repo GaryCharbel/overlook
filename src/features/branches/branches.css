@@ -146,3 +146,10 @@ th[aria-sort="descending"] .sort-button::after {
 .branch-table .cell-muted {
   white-space: nowrap;
 }
+/* "Show in graph" next to a branch name: small, after the name. */
+.br-graph {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-left: auto;
+}

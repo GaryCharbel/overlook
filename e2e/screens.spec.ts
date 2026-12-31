@@ -298,6 +298,114 @@ const SAMPLE_BRANCHES = (() => {
   };
 })();
 
+/** A sample history: develop with a merged feature branch, a GitHub-only
+ * branch that joins later, a tag, 25 commits (sample names only). */
+const SAMPLE_GRAPH = (() => {
+  const subjects = [
+    "Merge feature/date-picker into develop",
+    "Date picker: arrow keys move by day",
+    "Date picker: Page Up and Down move by month",
+    "Date picker: announce the chosen date",
+    "Date picker: keyboard support",
+    "Start the date picker keyboard work",
+    "Tokens for the new colour scale",
+    "Fix the focus ring in high contrast themes",
+    "Icons: draft of the refreshed set",
+    "Icons: tune stroke widths",
+    "Icons: start the refresh",
+    "Document spacing tokens",
+    "Bump the build tooling",
+    "Release 1.4",
+    "Button: loading state",
+    "Release 1.3",
+    "Tooltip: escape closes it",
+    "Card: elevated variant",
+    "Table: sticky header",
+    "Table: dense rows",
+    "Badge: neutral tone",
+    "Select: keyboard search",
+    "Dialog: trap focus",
+    "Toast: auto-dismiss",
+    "First public version",
+  ];
+  const oid = (i: number) => `${(0xa1b2c3 + i * 7919).toString(16)}`.padEnd(40, "0");
+  return {
+    state: "ok",
+    graph: {
+      commits: subjects.map((subject, i) => {
+        const lane = i >= 1 && i <= 5 ? 1 : i >= 8 && i <= 10 ? 2 : 0;
+        const lines =
+          i === 0
+            ? [
+                { from: 0, to: 0, color: 0 },
+                { from: 0, to: 1, color: 1 },
+              ]
+            : i <= 4
+              ? [
+                  { from: 0, to: 0, color: 0 },
+                  { from: 1, to: 1, color: 1 },
+                ]
+              : i === 5
+                ? [
+                    { from: 0, to: 0, color: 0 },
+                    { from: 1, to: 0, color: 1 },
+                  ]
+                : i === 8 || i === 9
+                  ? [
+                      { from: 0, to: 0, color: 0 },
+                      { from: 2, to: 2, color: 2 },
+                    ]
+                  : i === 10
+                    ? [
+                        { from: 0, to: 0, color: 0 },
+                        { from: 2, to: 0, color: 2 },
+                      ]
+                    : i === subjects.length - 1
+                      ? []
+                      : [{ from: 0, to: 0, color: 0 }];
+        const refs =
+          i === 0
+            ? [
+                { name: "develop", kind: "head" },
+                { name: "develop", kind: "github" },
+              ]
+            : i === 1
+              ? [
+                  { name: "feature/date-picker", kind: "local" },
+                  { name: "feature/date-picker", kind: "github" },
+                ]
+              : i === 8
+                ? [{ name: "spike/icons", kind: "github" }]
+                : i === 13
+                  ? [
+                      { name: "main", kind: "local" },
+                      { name: "main", kind: "github" },
+                      { name: "v1.4", kind: "tag" },
+                    ]
+                  : i === 15
+                    ? [{ name: "v1.3", kind: "tag" }]
+                    : [];
+        return {
+          oid: oid(i),
+          parents: i === 0 ? [oid(6), oid(1)] : i === subjects.length - 1 ? [] : [oid(i + 1)],
+          author: i % 3 === 0 ? "teammate-one" : "octo-sample",
+          at: 1767000000 - i * 5400,
+          subject,
+          refs,
+          lane,
+          color: lane,
+          lines,
+          merge: i === 0,
+        };
+      }),
+      width: 3,
+      more: true,
+      unparsed: 0,
+    },
+    readAt: 1767003600,
+  };
+})();
+
 async function open(
   page: Page,
   reply: Reply,
@@ -306,11 +414,11 @@ async function open(
     text?: string;
     folders?: unknown[];
     repos?: unknown;
-    screen?: "setup" | "repos" | "pulls" | "branches";
+    screen?: "setup" | "repos" | "pulls" | "branches" | "graph";
   } = {},
 ) {
   await page.addInitScript(
-    ({ reply, theme, folders, repos, statusByName, githubByName, branches }) => {
+    ({ reply, theme, folders, repos, statusByName, githubByName, branches, graph }) => {
       if (!localStorage.getItem("overlook.theme")) localStorage.setItem("overlook.theme", theme);
       const w = window as unknown as Record<string, unknown>;
       w.__calls = [];
@@ -335,6 +443,7 @@ async function open(
           }
           if (cmd === "pull_open") return Promise.resolve(null);
           if (cmd === "repo_branches") return Promise.resolve(branches);
+          if (cmd === "repo_graph") return Promise.resolve(graph);
           if (cmd === "repo_fetch") return Promise.resolve({ state: "done" });
           if (cmd !== "tools_status") return Promise.reject(`unexpected command ${cmd}`);
           return reply === "never"
@@ -354,6 +463,7 @@ async function open(
       statusByName: SAMPLE_STATUS_BY_NAME,
       githubByName: SAMPLE_GITHUB_BY_NAME,
       branches: SAMPLE_BRANCHES,
+      graph: SAMPLE_GRAPH,
     },
   );
   if (opts.text) {
@@ -376,6 +486,8 @@ async function open(
     await page.getByRole("button", { name: "Pull requests" }).click();
   } else if (opts.screen === "branches") {
     await page.getByRole("button", { name: "Branches", exact: true }).click();
+  } else if (opts.screen === "graph") {
+    await page.getByRole("button", { name: "Graph", exact: true }).click();
   }
 }
 
@@ -631,6 +743,35 @@ test("keyboard: the Branches screen", async ({ page }) => {
     expect(reached).toContain(name);
   }
   expect(reached.some((n) => n === "Search branches")).toBe(true);
+});
+
+test("graph: dark", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "graph" });
+  await expect(page.getByText("Merge feature/date-picker into develop")).toBeVisible();
+  await expect(page.getByText("origin/spike/icons")).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("graph-dark"));
+});
+
+test("graph: light", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "graph", theme: "light" });
+  await expect(page.getByText("Merge feature/date-picker into develop")).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("graph-light"));
+});
+
+test("graph: 200% text still fits", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "graph", text: "200%" });
+  await expect(page.getByText("Merge feature/date-picker into develop")).toBeVisible();
+  await expectNoOverflow(page);
+  await page.screenshot(shot("graph-text-200"));
+});
+
+test("keyboard: the Graph screen", async ({ page }) => {
+  await open(page, { ok: ALL_GOOD }, { screen: "graph" });
+  await expect(page.getByText("Merge feature/date-picker into develop")).toBeVisible();
+  const reached = await tabThrough(page, 25);
+  for (const name of ["Graph", "Refresh"]) expect(reached).toContain(name);
 });
 
 test("folders: empty state", async ({ page }) => {

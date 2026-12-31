@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   FolderGit2,
   GitBranch,
+  GitGraph,
   GitPullRequest,
   Monitor,
   Moon,
@@ -16,7 +17,7 @@ import { Tooltip } from "../ui/components";
 import { Logo } from "./Logo";
 import { useTheme, type ThemeChoice } from "./theme";
 
-export type Route = "repos" | "pulls" | "branches" | "setup";
+export type Route = "repos" | "pulls" | "branches" | "graph" | "setup";
 
 interface NavItem {
   route: Route;
@@ -30,7 +31,8 @@ export const NAV: NavItem[] = [
   { route: "repos", label: "Repositories", icon: FolderGit2, shortcut: "Ctrl+1" },
   { route: "pulls", label: "Pull requests", icon: GitPullRequest, shortcut: "Ctrl+2" },
   { route: "branches", label: "Branches", icon: GitBranch, shortcut: "Ctrl+3" },
-  { route: "setup", label: "Setup", icon: Wrench, shortcut: "Ctrl+4" },
+  { route: "graph", label: "Graph", icon: GitGraph, shortcut: "Ctrl+4" },
+  { route: "setup", label: "Setup", icon: Wrench, shortcut: "Ctrl+5" },
 ];
 
 const SIDEBAR_KEY = "overlook.sidebar";
