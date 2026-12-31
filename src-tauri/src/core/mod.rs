@@ -1,5 +1,6 @@
 pub mod branches;
 pub mod discovery;
+pub mod fetch;
 pub mod folders;
 pub mod github;
 pub mod graph;

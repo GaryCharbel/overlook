@@ -247,3 +247,143 @@ fn repository_hooks_dont_run() {
     assert!(remote_branches(&ours).contains(&"refs/remotes/origin/feature/hooked".to_string()));
     assert!(!marker.exists(), "the hook must not run");
 }
+
+/// A shell script that appends a line to `marker` and fails: stands in for
+/// a program a repository's settings try to start (decision 15).
+fn marker_script(dir: &Path, marker: &Path) -> String {
+    let script = dir.join("planted.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\necho \"$0 $*\" >> '{}'\nexit 1\n",
+            marker.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    script.to_string_lossy().replace('\\', "/")
+}
+
+/// Decision 15: a repository's remote.origin.uploadpack names the program
+/// run on the "server" side, which for a local or SSH origin is this PC.
+#[test]
+fn a_repositorys_upload_pack_program_doesnt_run() {
+    let (root, mate, ours) = setup();
+    let marker = root.path().join("upload-pack-ran");
+    let script = marker_script(root.path(), &marker);
+    git(&ours, &["config", "remote.origin.uploadpack", &script]);
+    git(
+        &mate,
+        &["push", "-q", "origin", "HEAD:refs/heads/feature/packed"],
+    );
+    assert_eq!(
+        fetch_repo(&SystemRunner::default(), &ours),
+        FetchOutcome::Done
+    );
+    assert!(remote_branches(&ours).contains(&"refs/remotes/origin/feature/packed".to_string()));
+    assert!(
+        !marker.exists(),
+        "the repository's upload-pack must not run"
+    );
+}
+
+/// Decision 15: a repository's core.sshCommand is never used. The origin
+/// is an SSH address on a closed local port, so whatever SSH Git starts
+/// fails at once; the repository's command must not be the one started.
+/// (That the fetch runs SSH with `-o BatchMode=yes` is checked where the
+/// settings are built, in core::fetch and the policy.)
+#[test]
+fn a_repositorys_ssh_command_doesnt_run() {
+    let (root, _mate, ours) = setup();
+    let marker = root.path().join("ssh-ran");
+    let script = marker_script(root.path(), &marker);
+    git(&ours, &["config", "core.sshCommand", &script]);
+    git(
+        &ours,
+        &["remote", "set-url", "origin", "ssh://git@127.0.0.1:1/x.git"],
+    );
+    assert!(matches!(
+        fetch_repo(&SystemRunner::default(), &ours),
+        FetchOutcome::Failed { .. }
+    ));
+    assert!(
+        !marker.exists(),
+        "the repository's SSH command must not run"
+    );
+}
+
+/// A local "server" that answers every request with 401 Basic, so Git asks
+/// its credential helpers. Runs until the test process ends.
+fn server_wanting_a_password() -> u16 {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            let mut seen = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => seen.extend_from_slice(&buf[..n]),
+                }
+            }
+            let _ = stream.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"t\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    port
+}
+
+/// Decision 15: a repository-level credential helper never runs (the
+/// user's own system and global helpers still do).
+#[test]
+fn a_repositorys_credential_helper_doesnt_run() {
+    let (root, _mate, ours) = setup();
+    let marker = root.path().join("helper-ran");
+    let script = marker_script(root.path(), &marker);
+    let port = server_wanting_a_password();
+    let url = format!("http://127.0.0.1:{port}/x.git");
+    git(&ours, &["remote", "set-url", "origin", &url]);
+    git(
+        &ours,
+        &["config", "credential.helper", &format!("!{script}")],
+    );
+    git(
+        &ours,
+        &[
+            "config",
+            &format!("credential.http://127.0.0.1:{port}.helper"),
+            &format!("!{script}"),
+        ],
+    );
+
+    // Without the lockdown, this setup does run the helper: the test can
+    // see the difference.
+    let plain = Command::new("git")
+        .args(["fetch", "-q", "origin"])
+        .current_dir(&ours)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
+        .env_remove("GIT_ASKPASS")
+        .env_remove("SSH_ASKPASS")
+        .output()
+        .unwrap();
+    assert!(!plain.status.success());
+    assert!(
+        marker.exists(),
+        "a plain fetch asks the repository's helper"
+    );
+    std::fs::remove_file(&marker).unwrap();
+
+    assert!(matches!(
+        fetch_repo(&SystemRunner::default(), &ours),
+        FetchOutcome::Failed { .. }
+    ));
+    assert!(
+        !marker.exists(),
+        "the repository's credential helper must not run"
+    );
+}

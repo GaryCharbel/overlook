@@ -361,6 +361,9 @@ pub const FETCH_ARGS: &[&str] = &[
     "--no-auto-maintenance",
     "--no-recurse-submodules",
     "--refmap=",
+    // The repository's remote.origin.uploadpack could name any program
+    // (decision 15). A `-c` can't override it: Git keeps the first value.
+    "--upload-pack=git-upload-pack",
     "origin",
     "+refs/heads/*:refs/remotes/origin/*",
 ];
@@ -382,16 +385,12 @@ fn check_git(args: &[&str]) -> Result<(), Refusal> {
         // prune deleted branches, no tags (they would write local refs), no
         // submodules (other repositories), no automatic maintenance or gc (a
         // fetch stopped by its time limit must not leave their locks behind).
-        "fetch" => {
-            if rest == FETCH_ARGS {
-                Ok(())
-            } else {
-                Err(shape(
-                    "git fetch",
-                    "only 'fetch --quiet --prune --no-tags --no-auto-maintenance --no-recurse-submodules --refmap= origin +refs/heads/*:refs/remotes/origin/*' is allowed",
-                ))
-            }
-        }
+        // Fetch always runs with its settings in front (`-c …`, below).
+        "fetch" => Err(shape(
+            "git fetch",
+            "fetch runs only with Overlook's fixed SSH and credential settings in front",
+        )),
+        "-c" => check_fetch(args),
         "rev-parse" => parse(&REV_PARSE, rest).map(drop),
         "status" => parse(&STATUS, rest).map(drop),
         "for-each-ref" => parse(&FOR_EACH_REF, rest).map(drop),
@@ -413,6 +412,9 @@ fn check_git(args: &[&str]) -> Result<(), Refusal> {
         "merge-base" => parse(&MERGE_BASE, rest).map(drop),
         "show-ref" => parse(&SHOW_REF, rest).map(drop),
         "symbolic-ref" => parse(&SYMBOLIC_REF, rest).map(drop),
+        // The user's credential helpers and SSH command, with their scope,
+        // for Fetch (decision 15). One exact form.
+        "config" if args == crate::core::fetch::USER_CONFIG_READ => Ok(()),
         "config" => check_git_config(rest),
         "worktree" => match rest.first() {
             Some(&"list") => parse(&WORKTREE_LIST, &rest[1..]).map(drop),
@@ -428,6 +430,53 @@ fn check_git(args: &[&str]) -> Result<(), Refusal> {
         },
         other => Err(Refusal::Subcommand(format!("git {other}"))),
     }
+}
+
+/// `-c` settings then the one fetch form: exactly what
+/// `core::fetch::fetch_settings` builds. An SSH command that ends with
+/// `-o BatchMode=yes`, the helper list emptied, then only credential helper
+/// entries (the user's own, added back), then `fetch` + FETCH_ARGS.
+fn check_fetch(args: &[&str]) -> Result<(), Refusal> {
+    const WHAT: &str = "git fetch";
+    let refuse = |reason| Err(shape(WHAT, reason));
+    let mut settings = Vec::new();
+    let mut i = 0;
+    while args.get(i) == Some(&"-c") {
+        let Some(value) = args.get(i + 1) else {
+            return refuse("'-c' needs a setting");
+        };
+        if value.contains(['\n', '\r']) {
+            return refuse("settings can't contain line breaks");
+        }
+        settings.push(*value);
+        i += 2;
+    }
+    if args.get(i) != Some(&"fetch") || &args[i + 1..] != FETCH_ARGS {
+        return refuse(
+            "only 'fetch --quiet --prune --no-tags --no-auto-maintenance --no-recurse-submodules --refmap= --upload-pack=git-upload-pack origin +refs/heads/*:refs/remotes/origin/*' is allowed",
+        );
+    }
+    let [ssh, reset, helpers @ ..] = settings.as_slice() else {
+        return refuse("needs the SSH and credential settings");
+    };
+    let ssh_ok = ssh
+        .strip_prefix("core.sshCommand=")
+        .and_then(|c| c.strip_suffix(crate::core::fetch::BATCH_MODE))
+        .is_some_and(|c| !c.trim().is_empty());
+    if !ssh_ok {
+        return refuse("the SSH command must end with '-o BatchMode=yes'");
+    }
+    if *reset != "credential.helper=" {
+        return refuse("the credential helper list must be emptied first");
+    }
+    let helpers_ok = helpers.iter().all(|h| {
+        h.split_once('=')
+            .is_some_and(|(key, _)| crate::core::fetch::is_helper_key(key))
+    });
+    if !helpers_ok {
+        return refuse("only credential helpers may be added back");
+    }
+    Ok(())
 }
 
 /// Exactly one of `--get <key>` or `--get-all <key>`, with a literal key
@@ -749,6 +798,23 @@ mod tests {
         }
     }
 
+    /// Decision 15: Fetch reads the user's credential helpers and SSH
+    /// command in one exact form; nothing near it passes.
+    #[test]
+    fn fetch_settings_read_has_one_form() {
+        let ok = crate::core::fetch::USER_CONFIG_READ;
+        assert!(git(ok).is_ok());
+        let mut wider = ok.to_vec();
+        wider[4] = r"^(credential\..*|core\.sshcommand)$";
+        let mut extra = ok.to_vec();
+        extra.push("x");
+        let mut no_scope = ok.to_vec();
+        no_scope.remove(1);
+        for bad in [wider, extra, no_scope] {
+            assert!(git(&bad).is_err(), "should refuse {bad:?}");
+        }
+    }
+
     /// Review finding: `config --list` and some keys print secrets.
     #[test]
     fn config_only_reads_remote_and_branch_keys() {
@@ -773,16 +839,73 @@ mod tests {
 
     #[test]
     fn fetch_is_allowed_in_exactly_one_form() {
-        let mut ok = vec!["fetch"];
-        ok.extend_from_slice(FETCH_ARGS);
-        assert!(check(Tool::Git, &ok).is_ok());
-        // The pinned form ignores repository refspecs and submodules.
+        const SETTINGS: [&str; 6] = [
+            "-c",
+            "core.sshCommand=ssh -o BatchMode=yes",
+            "-c",
+            "credential.helper=",
+            "-c",
+            "credential.helper=manager",
+        ];
+        let full = || {
+            let mut v = SETTINGS.to_vec();
+            v.push("fetch");
+            v.extend_from_slice(FETCH_ARGS);
+            v
+        };
+        assert!(check(Tool::Git, &full()).is_ok());
+        // What core::fetch builds passes too, with and without helpers.
+        let built = crate::core::fetch::fetch_settings(&Default::default());
+        let mut v: Vec<&str> = built.iter().map(String::as_str).collect();
+        v.push("fetch");
+        v.extend_from_slice(FETCH_ARGS);
+        assert!(check(Tool::Git, &v).is_ok(), "{v:?}");
+        // The pinned form ignores repository refspecs, submodules and
+        // upload-pack program.
         assert!(FETCH_ARGS.contains(&"--refmap="));
         assert!(FETCH_ARGS.contains(&"--no-recurse-submodules"));
+        assert!(FETCH_ARGS.contains(&"--upload-pack=git-upload-pack"));
         assert!(FETCH_ARGS.contains(&"+refs/heads/*:refs/remotes/origin/*"));
+        // Decision 15: the settings in front are fixed in shape.
+        let swap = |i: usize, to: &'static str| {
+            let mut v = full();
+            v[i] = to;
+            v
+        };
+        for bad in [
+            // Bare fetch, without the settings.
+            {
+                let mut v = vec!["fetch"];
+                v.extend_from_slice(FETCH_ARGS);
+                v
+            },
+            swap(1, "core.sshCommand=ssh"),
+            swap(1, "core.sshCommand= -o BatchMode=yes"),
+            swap(1, "core.sshcommand=ssh -o BatchMode=yes"),
+            swap(1, "core.pager=less"),
+            swap(3, "credential.helper=manager"),
+            swap(5, "core.askPass=evil"),
+            swap(5, "credential.helperx=evil"),
+            swap(5, "credential.helper=two\nlines"),
+            swap(5, "remote.origin.uploadpack=evil"),
+            // Settings missing or after fetch.
+            full()[4..].to_vec(),
+            {
+                let mut v = full();
+                v.push("-c");
+                v.push("credential.helper=x");
+                v
+            },
+            {
+                let mut v = full();
+                v.insert(6, "-c");
+                v
+            },
+        ] {
+            assert!(check(Tool::Git, &bad).is_err(), "{bad:?}");
+        }
         let with = |f: &dyn Fn(&mut Vec<&'static str>)| {
-            let mut v = vec!["fetch"];
-            v.extend_from_slice(FETCH_ARGS);
+            let mut v = full();
             f(&mut v);
             v
         };
@@ -815,7 +938,24 @@ mod tests {
                 let i = v.iter().position(|a| *a == "--refmap=").unwrap();
                 v.remove(i);
             }),
-            with(&|v| v.insert(1, "--upload-pack=evil")),
+            with(&|v| {
+                let i = v.iter().position(|a| *a == "fetch").unwrap();
+                v.insert(i + 1, "--upload-pack=evil");
+            }),
+            with(&|v| {
+                let i = v
+                    .iter()
+                    .position(|a| a.starts_with("--upload-pack"))
+                    .unwrap();
+                v[i] = "--upload-pack=evil";
+            }),
+            with(&|v| {
+                let i = v
+                    .iter()
+                    .position(|a| a.starts_with("--upload-pack"))
+                    .unwrap();
+                v.remove(i);
+            }),
             vec!["fetch", "--prune-tags", "origin"],
             vec!["pull"],
         ] {
