@@ -626,6 +626,8 @@ static GRAPH: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The most commits one read may ask for: "Show more" grows 300 at a time,
 /// and a cap keeps a single read (and its layout) bounded.
+/// Mirrored as GRAPH_MAX in src/api/graph.ts (the screen stops offering
+/// "Show more" there): change both together.
 const GRAPH_MAX: usize = 3000;
 
 /// The newest `limit` commits of one repository, laid out in lanes. Same

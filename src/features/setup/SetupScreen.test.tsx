@@ -1368,6 +1368,26 @@ describe("Graph screen", () => {
     });
   });
 
+  it("while the last page is reading, it says Reading…, not the cap line", async () => {
+    await showGraph(reading());
+    await screen.findByText("Merge feature/search");
+    for (let limit = 600; limit <= 2700; limit += 300) {
+      fireEvent.click(await screen.findByRole("button", { name: "Show 300 more" }));
+      await waitFor(() =>
+        expect(graphFn).toHaveBeenCalledWith("repo_graph", { path: "C:\\Sample\\app", limit }),
+      );
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Reading…" })).toBeNull());
+    }
+    // The 3000 read never answers.
+    graphFn.mockImplementation(() => new Promise(() => {}));
+    fireEvent.click(await screen.findByRole("button", { name: "Show 300 more" }));
+    // The bottom button stays, saying Reading… (the header's Refresh says it too).
+    await waitFor(() =>
+      expect(document.querySelector(".graph-more")?.textContent).toContain("Reading…"),
+    );
+    expect(screen.queryByText("Showing the newest 3000 commits")).toBeNull();
+  });
+
   it("the not-found notice stops offering more at the cap", async () => {
     repos.mockResolvedValue(twoRepos);
     graphFn.mockResolvedValue(reading());
